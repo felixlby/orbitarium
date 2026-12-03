@@ -1,4 +1,4 @@
-import { browserBundle } from './browser-bundle.mjs';
+import { browserBundle, hostedBundle } from './browser-bundle.mjs';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -34,7 +34,7 @@ export async function buildSite(values) {
   }
   if (!values['pack-only']) {
     const worker = await browserBundle('web/orbits/state-worker.js');
-    const viewer = await browserBundle('web/map/main.js',{
+    const viewer = !values.hosted && await browserBundle('web/map/main.js',{
       define:{ORBIT_WORKER_SOURCE:JSON.stringify(worker)},loader:{'.jpg':'dataurl'},
     });
     const icon = await readFile(local('web/assets/orbitarium.svg'));
@@ -42,7 +42,7 @@ export async function buildSite(values) {
     const style = (await Promise.all(['shell.css','observer.css'].map(name=>readFile(local('web/map/'+name),'utf8')))).join('\n');
     const licenses = await Promise.all(['web/vendor/three/LICENSE','web/vendor/CELESTIAL_LICENSE','node_modules/satellite.js/LICENSE.md','node_modules/fflate/LICENSE'].map(f=>readFile(local(f),'utf8')));
     const script = ('/*! '+licenses.join('\n')+' */\n'+viewer).replaceAll('</script','<\\/script');
-    const fields = {ICON:'data:image/svg+xml;base64,'+icon.toString('base64'),PACKAGE:values.offline ? Buffer.from(packed).toString('base64') : '',SCRIPT:script,WORKSPACE_STYLE:style};
+    const fields = {ICON:'data:image/svg+xml;base64,'+icon.toString('base64'),PACKAGE:values.offline ? Buffer.from(packed).toString('base64') : '',SCRIPT:values.hosted ? await hostedBundle(folder,worker,licenses) : '<script>'+script+'</script>',WORKSPACE_STYLE:style};
     fields.LIVE = JSON.stringify(values.offline ? null : await buildLiveBackup(packed,folder,data)).replaceAll('<','\\u003c');
     fields.CONFIG = JSON.stringify(JSON.parse(await readFile(local(values.config || 'web/map/config.json'),'utf8'))).replaceAll('<','\\u003c');
     await writeFile(out,template.replace(/\{\{([A-Z_]+)\}\}/g,(_,key)=>fields[key]));

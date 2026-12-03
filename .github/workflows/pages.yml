@@ -23,11 +23,11 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: node scripts/build_site.mjs --package dist/orbitarium.zip --out build/pages/index.html
+      - run: node scripts/build_site.mjs --hosted --package dist/orbitarium.zip --out build/pages/index.html
       - name: Assemble public site
         run: |
           mkdir public
-          cp -r build/pages/index.html build/pages/fallback public/
+          cp -r build/pages/index.html build/pages/fallback build/pages/assets public/
           python scripts/refresh_public_elements.py public
       - uses: actions/upload-pages-artifact@v5.0.0
         with:
@@ -44,3 +44,17 @@ jobs:
     steps:
       - id: publish
         uses: actions/deploy-pages@v5.0.1
+  verify:
+    if: github.event_name == 'push'
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/live-browser.mjs "https://felixlby.github.io/orbitarium/?release=${GITHUB_SHA}"

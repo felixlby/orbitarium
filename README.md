@@ -2,7 +2,7 @@
 
 [Open the static orbit map](https://felixlby.github.io/orbitarium/). On each visit the published page checks Cislunar Eye, KeepTrack and CelesTrak. It compares TLE epochs per NORAD ID and uses dated fallback records for gaps. No local service is required.
 
-To rebuild the published snapshot from a fresh checkout, run `npm ci` followed by `node scripts/build_site.mjs --package dist/orbitarium.zip`. GitHub Actions publishes the map from `main`, refreshes the shared CelesTrak / IAU SatChecker OMM mirror every two hours, and deploys the HTML, `fallback/`, and mirror files together. SatChecker is checked daily. Every page visit checks the CelesTrak edition and reads the published mirror.
+To rebuild the published snapshot from a fresh checkout, run `npm ci` followed by `node scripts/build_site.mjs --hosted --package dist/orbitarium.zip`. GitHub Actions publishes the map from `main`, refreshes the shared CelesTrak / IAU SatChecker OMM mirror every two hours, and deploys the HTML, `assets/`, `fallback/`, and mirror files together. SatChecker is checked daily. Every page visit checks the CelesTrak edition and reads the published mirror.
 
 Run `python -B scripts/online.py --open` to open the local map. The local map and Inspector read orbital data from `data/orbits.sqlite3`. Imports and online updates write to this database. The bottom-right status gives the data source and update time.
 

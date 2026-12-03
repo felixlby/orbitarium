@@ -52,7 +52,7 @@ Orbitarium.getSkyAppearance();
 
 地球大气和气辉采用独立的晴空辐射传输模型。物理参数、可见谱线、定量查询示例及精度范围见[大气模型说明](docs/atmosphere.md)。
 
-要把本机当前数据发布为静态地图，在项目目录运行以下两条命令。第一条将数据库中当前选用的轨道包及其导入数据写入快照，第二条生成网页和分组备用数据。GitHub Actions 从 main 自动部署，并每两小时检查 CelesTrak、每天读取 IAU SatChecker，更新同源 OMM 镜像。其他托管环境需一并发布 `index.html`、`fallback/` 和 `python scripts/refresh_public_elements.py dist` 生成的两个镜像文件。
+要把本机当前数据发布为静态地图，在项目目录运行以下两条命令。第一条将数据库中当前选用的轨道包及其导入数据写入快照，第二条生成网页和分组备用数据。GitHub Actions 从 main 自动部署，并每两小时检查 CelesTrak、每天读取 IAU SatChecker，更新同源 OMM 镜像。其他托管环境需一并发布 构建参数 `--hosted` 生成的 `index.html`、`assets/`、`fallback/` 和 `python scripts/refresh_public_elements.py dist` 生成的两个镜像文件。
 
 ```powershell
 python scripts/export_library.py

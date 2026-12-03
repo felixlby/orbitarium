@@ -6,10 +6,23 @@ import {mergeRecord, parseTLEWithProgress, readTle} from '../orbits/tle-loader.j
 const cislunar = 'https://exoplanet5.github.io/cislunar-eye/data/';
 const keeptrack = 'https://app.keeptrack.space/tle/tle.json';
 
-async function download(url, signal) {
-  const response = await fetch(url,{cache:'no-cache',signal});
-  if (!response.ok) throw new Error('HTTP '+response.status);
-  return response;
+async function download(url, idleMs=30000) {
+  const controller=new AbortController();
+  let timer;
+  const arm=()=>{ clearTimeout(timer); timer=setTimeout(()=>controller.abort(),idleMs); };
+  arm();
+  try {
+    const response=await fetch(url,{cache:'no-cache',signal:controller.signal});
+    if (!response.ok) throw new Error('HTTP '+response.status);
+    const reader=response.body.getReader(), chunks=[];
+    for (;;) {
+      arm();
+      const {done,value}=await reader.read();
+      if (done) break;
+      chunks.push(value);
+    }
+    return new Response(new Blob(chunks));
+  } finally { clearTimeout(timer); }
 }
 async function verify(bytes, hash) {
   const actual = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
@@ -23,8 +36,7 @@ function sidecar(text, key) {
   return doc;
 }
 async function liveSamples(mirror,asset) {
-  const signal = AbortSignal.timeout(120000);
-  const edition = await (await download(cislunar+'manifest.js',AbortSignal.timeout(18000))).arrayBuffer();
+  const edition = await (await download(cislunar+'manifest.js',18000)).arrayBuffer();
   const manifest = sidecar(new TextDecoder().decode(edition),'manifest');
   let copies;
   if (mirror) {
@@ -39,10 +51,10 @@ async function liveSamples(mirror,asset) {
     throw new Error('Invalid Cislunar Eye manifest');
   const docs = new Map(await Promise.all(entries.map(async ([name,info])=>{
     const key = name.slice(0,-3);
-    let body = copies?.[name] || await (await download(cislunar+name,signal)).arrayBuffer();
+    let body = copies?.[name] || await (await download(cislunar+name)).arrayBuffer();
     try { await verify(body,info.sha256); }
     catch {
-      body = await (await download(cislunar+name+'?v='+info.sha256,signal)).arrayBuffer();
+      body = await (await download(cislunar+name+'?v='+info.sha256)).arrayBuffer();
       await verify(body,info.sha256);
     }
     if (body.byteLength !== info.bytes) throw new Error('Incomplete '+key);
@@ -92,7 +104,7 @@ async function ommElements(rows) {
   return sats;
 }
 async function liveElements(url) {
-  const response = await download(url,AbortSignal.timeout(60000));
+  const response = await download(url,30000);
   return (await parseTLEWithProgress(await response.text(),()=>{})).satellites;
 }
 const epochMillis = sat => (sat.satrec.jdsatepoch-2440587.5)*86400000;
@@ -101,26 +113,32 @@ function tleEpoch(lineEpoch) {
   return Date.UTC(yy<57 ? 2000+yy : 1900+yy,0,1)+(Number(lineEpoch.slice(2))-1)*86400000;
 }
 
+let opening;
+export function openStaticCatalog(backup) {
+  const assetBase=location.protocol==='file:' ? 'https://felixlby.github.io/orbitarium/' : document.baseURI;
+  opening ??= loadLiveCatalog(backup,{assetBase,progress:message=>{document.getElementById('status').textContent=message;}});
+  return opening;
+}
+
 export async function loadLiveCatalog(backup, {assetBase, progress=()=>{}}) {
   const notes = [], failed = [], dates = [], used = new Set();
-  let assetSignal=AbortSignal.timeout(30000);
   async function attempt(label, task) {
     try { return await task(); }
     catch (e) { failed.push(label); notes.push(label+' · '+e.message); return null; }
   }
   async function asset(ref) {
-    const body = await (await download(new URL(ref.file,assetBase),assetSignal)).arrayBuffer();
+    const body = await (await download(new URL(ref.file,assetBase))).arrayBuffer();
     await verify(body,ref.sha256);
     return body;
   }
   const json = async ref=>JSON.parse(new TextDecoder().decode(await asset(ref)));
   progress('Checking Cislunar Eye, KeepTrack and CelesTrak…');
-  const metadata=download(new URL('catalog-meta.json',assetBase),AbortSignal.timeout(10000))
+  const metadata=download(new URL('catalog-meta.json',assetBase),12000)
     .then(r=>r.json()).catch(()=>null);
   const mirrorFeed=attempt('Public OMM mirror',async()=>{
     const meta=await metadata;
     if (!/^[0-9a-f]{64}$/.test(meta?.sha256)) throw new Error('No mirror edition');
-    const r=await download(new URL('elements.bin?v='+meta.sha256,assetBase),AbortSignal.timeout(65000));
+    const r=await download(new URL('elements.bin?v='+meta.sha256,assetBase),30000);
     const bytes=await r.arrayBuffer();
     await verify(bytes,meta.sha256);
     const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
@@ -129,14 +147,14 @@ export async function loadLiveCatalog(backup, {assetBase, progress=()=>{}}) {
     return sats;
   });
   const activeFeed=attempt('CelesTrak',async()=>{
-    const directory=await download('https://celestrak.org/NORAD/elements/jsonDir.php',AbortSignal.timeout(10000))
+    const directory=await download('https://celestrak.org/NORAD/elements/jsonDir.php',12000)
       .then(r=>r.json()).catch(()=>[]);
     const stamp=directory[0]?.FILE_MTIME, meta=await metadata;
     if (stamp && stamp===meta?.sources?.CelesTrak && await mirrorFeed) {
       notes.push('CelesTrak · mirror verified against upstream directory · '+stamp);
       return null;
     }
-    const r=await download('https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=json',AbortSignal.timeout(45000));
+    const r=await download('https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=json',30000);
     const sats=await ommElements(await r.json());
     if (stamp) dates.push(Date.parse(stamp.replace(' ','T').replace(' UTC','Z')));
     return sats;
@@ -148,7 +166,6 @@ export async function loadLiveCatalog(backup, {assetBase, progress=()=>{}}) {
     attempt('TLE backup index',()=>json(backup.tle)),
   ]);
   progress('Comparing orbit epochs and filling gaps…');
-  assetSignal=AbortSignal.timeout(30000);
   const sources = [], rows = new Map((online?.targets || []).map(r=>[r.id,r]));
   const newerBackup = online && Date.parse(backup.built)>Date.parse(online.manifest.built);
   let baseline;
