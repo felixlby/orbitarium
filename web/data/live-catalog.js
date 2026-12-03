@@ -66,6 +66,7 @@ async function liveSamples(mirror,asset) {
 }
 function readMeanElements(row) {
   if (!row || !/^\d{1,9}$/.test(String(row.NORAD_CAT_ID)) ||
+      (row.EPHEMERIS_TYPE!=null && !['','0','2','3'].includes(String(row.EPHEMERIS_TYPE))) ||
       (row.REF_FRAME && row.REF_FRAME!=='TEME') || (row.TIME_SYSTEM && row.TIME_SYSTEM!=='UTC') ||
       (row.CENTER_NAME && row.CENTER_NAME!=='EARTH') || (row.MEAN_ELEMENT_THEORY && row.MEAN_ELEMENT_THEORY!=='SGP4') ||
       !['MEAN_MOTION','INCLINATION','RA_OF_ASC_NODE','ECCENTRICITY','ARG_OF_PERICENTER','MEAN_ANOMALY','BSTAR','MEAN_MOTION_DOT','MEAN_MOTION_DDOT']
@@ -123,7 +124,9 @@ export async function loadLiveCatalog(backup, {assetBase, progress=()=>{}}) {
     const bytes=await r.arrayBuffer();
     await verify(bytes,meta.sha256);
     const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-    return ommElements(await new Response(stream).json());
+    const sats=await ommElements(await new Response(stream).json());
+    if (meta.updated) dates.push(Date.parse(meta.updated));
+    return sats;
   });
   const activeFeed=attempt('CelesTrak',async()=>{
     const directory=await download('https://celestrak.org/NORAD/elements/jsonDir.php',AbortSignal.timeout(10000))
@@ -134,7 +137,9 @@ export async function loadLiveCatalog(backup, {assetBase, progress=()=>{}}) {
       return null;
     }
     const r=await download('https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=json',AbortSignal.timeout(45000));
-    return ommElements(await r.json());
+    const sats=await ommElements(await r.json());
+    if (stamp) dates.push(Date.parse(stamp.replace(' ','T').replace(' UTC','Z')));
+    return sats;
   });
   const [online,keep,active,mirror,local,index] = await Promise.all([
     attempt('Cislunar Eye',()=>liveSamples(backup.mirror,asset)), attempt('KeepTrack',()=>liveElements(keeptrack)),
@@ -199,13 +204,12 @@ export async function loadLiveCatalog(backup, {assetBase, progress=()=>{}}) {
     const row = byNorad.get(id) || {id:'leo-'+id,name:sat.name,norad:id,regime:'OTHER'};
     if (row.track) row.alternate={sat};
     else { row.source='keeptrack'; row.sat=sat; row.dataOrigin=sat.origin; }
-    if (sat.origin==='Packaged TLE') used.add(row.id);
-    dates.push(epochMillis(sat));
+    if (!row.track && sat.origin==='Packaged TLE') used.add(row.id);
     rows.set(row.id,row);
   }
   const context = (newerBackup && baseline) || online || baseline || local;
   if (!context) throw new Error('Could not load the Earth–Moon context. '+notes.join(' · '));
-  if (used.size) notes.push('Backup snapshot · '+backup.updated);
+  if (used.size) { dates.push(Date.parse(backup.updated)); notes.push('Backup snapshot · '+backup.updated); }
   if (baseline && !online) dates.push(Date.parse(backup.built));
   const updated = dates.reduce((latest,t)=>Number.isFinite(t)?Math.max(latest,t):latest,-Infinity);
   const source = [...sources, ...(used.size ? ['Packaged gaps: '+used.size] : []),

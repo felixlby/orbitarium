@@ -29,6 +29,7 @@ def fetch(url):
 
 def refresh(folder):
     records, stamps = {}, {}
+    previous_hash = previous_update = None
     try:
         old = json.loads(fetch(SITE + "catalog-meta.json"))
         packed = fetch(SITE + "elements.bin?v=" + old["sha256"])
@@ -37,6 +38,7 @@ def refresh(folder):
         for row in json.loads(gzip.decompress(packed)):
             records[int(row["NORAD_CAT_ID"])] = row
         stamps.update(old["sources"])
+        previous_hash, previous_update = old['sha256'], old.get('updated')
     except Exception as exc:
         print("Previous edition unavailable:",exc,flush=True)
 
@@ -44,6 +46,11 @@ def refresh(folder):
         valid = []
         for raw in incoming:
             try:
+                if str(raw.get("EPHEMERIS_TYPE",0)) not in ("", "0", "2", "3") or any(
+                    raw.get(k) and raw[k].upper()!=v for k,v in
+                    (("MEAN_ELEMENT_THEORY","SGP4"),("REF_FRAME","TEME"),("TIME_SYSTEM","UTC"),("CENTER_NAME","EARTH"))
+                ):
+                    continue
                 row = {key:float(raw[key]) for key in FIELDS}
                 ident = int(raw["NORAD_CAT_ID"])
                 epoch = datetime.fromisoformat(raw["EPOCH"].rstrip("Z")).isoformat(timespec="microseconds")
@@ -87,6 +94,7 @@ def refresh(folder):
     packed = gzip.compress(content,compresslevel=6,mtime=0)
     (folder/"elements.bin").write_bytes(packed)
     meta = {"sha256":hashlib.sha256(packed).hexdigest(),"sources":stamps,"count":len(records)}
+    meta["updated"] = previous_update if previous_update and previous_hash == meta["sha256"] else datetime.now(timezone.utc).isoformat(timespec="seconds")
     (folder/"catalog-meta.json").write_text(json.dumps(meta),encoding="utf8")
     print(meta,flush=True)
 

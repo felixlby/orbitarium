@@ -72,7 +72,7 @@ export function bindImports(root, {getPack, install, getTime, selectPanel, onPac
           const assetBase=location.protocol==='file:' ? 'https://felixlby.github.io/orbitarium/' : document.baseURI;
           const result=await loadLiveCatalog(backup,{assetBase,progress:message=>{document.getElementById('status').textContent=message;}});
           await install(result.pack);
-          onDataStatus({...result,epoch:true});
+          onDataStatus(result);
           return;
         }
         const pack=await readPackage(await bundled());
