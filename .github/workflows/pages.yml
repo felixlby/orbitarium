@@ -47,7 +47,7 @@ jobs:
   verify:
     if: github.event_name == 'push'
     needs: deploy
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
