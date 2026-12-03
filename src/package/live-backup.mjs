@@ -3,6 +3,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 
+// A scheduled rebuild of identical inputs must keep its immutable asset URLs.
+const archiveOptions = {level:6,mtime:new Date(2000,0,1)};
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
 // Publish independent, immutable fallbacks. The page can start solely from upstream catalogs.
@@ -30,7 +32,7 @@ export async function buildLiveBackup(packed, folder, data) {
       if (bytes.length !== entry.bytes || digest(bytes)!==entry.sha256) throw new Error('Checksum mismatch');
       copies[name]=bytes;
     }
-    mirror={...await asset('upstream','zip',zipSync(copies,{level:6})),manifestHash:digest(body)};
+    mirror={...await asset('upstream','zip',zipSync(copies,archiveOptions)),manifestHash:digest(body)};
   } catch (error) { console.warn('Skipping optional Cislunar Eye mirror:',error.message); }
   const members = new Map();
   function value(ref) {
@@ -51,7 +53,7 @@ export async function buildLiveBackup(packed, folder, data) {
     files['catalog.json'] = strToU8(JSON.stringify({...catalog,targets}));
     const info = Object.fromEntries(Object.entries(files).map(([name,bytes])=>[name,{bytes:bytes.length,sha256:digest(bytes)}]));
     files['manifest.json'] = strToU8(JSON.stringify({...manifest,files:info}));
-    return asset(label,'zip',zipSync(files,{level:6}));
+    return asset(label,'zip',zipSync(files,archiveOptions));
   }
   const local = catalog.targets.filter(row=>!['catalog','keeptrack'].includes(row.source));
   const baseline = catalog.targets.filter(row=>row.source==='catalog' || (row.source==='keeptrack' && !row.id.startsWith('leo-')));

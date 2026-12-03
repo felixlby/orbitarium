@@ -16,7 +16,12 @@ test('each opening rechecks upstream, accepts newer epochs, and isolates unavail
   const vanguard=catalog.targets.find(r=>String(r.norad)==='5');
   rows.push(vanguard);
   raw['catalog.json']=strToU8(JSON.stringify({...catalog,targets:rows}));
-  const backup=await buildLiveBackup(zipSync(raw,{level:0}),folder,'dist/data');
+  const packed=zipSync(raw,{level:0});
+  const backup=await buildLiveBackup(packed,folder,'dist/data');
+  const tomorrow=Date.now()+86400000;
+  const clock=t.mock.method(Date,'now',()=>tomorrow);
+  assert.deepEqual(await buildLiveBackup(packed,folder,'dist/data'),backup,'unchanged releases keep the same fallback URLs');
+  clock.mock.restore();
   const [line,two]=JSON.parse(Buffer.from(raw[vanguard.orbit.file]))[vanguard.orbit.key];
   function epochLine(epoch) {
     const head=line.slice(0,18)+epoch+line.slice(32,68);
