@@ -1,0 +1,101 @@
+# Orbitarium 轨道地图
+
+## 本地完整版和静态版
+
+双击 `Orbitarium.lnk` 可启动或打开本地完整版。常用端口为 8766；升级时如果旧服务仍在占用该端口，快捷方式会打开 8767。两个端口使用同一个磁盘库，但浏览器分别保存设置。旧版 IndexedDB 中的导入需在原浏览器和原站点地址打开新版服务才能迁移。
+
+在项目目录运行 `python -B scripts/online.py --open`，或在服务启动后打开 [本地地图](http://127.0.0.1:8766/)。主地图和同端口的 Inspector 共享磁盘数据库 `data/orbits.sqlite3`。首次启动从现有发布包和可用的本地旧数据初始化，以后刷新读取数据库。导入 ZIP、TLE、在线查询成功写入的数据可跨浏览器使用。切换活动包会切换对应的轨迹集合，TLE 按 NORAD 编号与历元合并。
+
+双击 `dist/index.html` 或把它放在普通静态服务器上，都会进入静态地图。轨道和默认配置随 HTML 发布。更新静态站时重新生成并替换 HTML。两版均会在当前浏览器保存个人显示偏好及观测地点。换浏览器、站点地址或端口后可能使用另一套偏好。右下角可查看当前数据来源和更新时间（UTC），单个目标的星历覆盖或 TLE 历元在 Targets 内查看。
+
+## 地图操作
+
+- **Targets** 可按来源或轨道类型分组，支持搜名称、编号。圆点控制卫星标记，轨迹按钮 **⌁** 控制单颗或整组轨道线是否常显，色块设置颜色。组开关应用于整组，之后可以逐颗调整。关闭常显后仍可悬停预览，移开即收起。单击可保留选中目标的轨道，双击跟随，按 **Esc** 取消。开启大型分组后，轨道线陆续绘出。
+- **Import** 位于本地版。可导入 ZIP、TLE 文件或文件夹，或在线更新。原生星历目标匹配到 TLE 后保留原生星历。JPL、SSCWeb、CelesTrak 等来源依赖对应服务，NEOCP 拟合还需要本机 helper。
+- **Settings** 可调整标记、天空、参考轨道、名称数量，以及国界、地名和星座连线。轨道目录、图层、天空和标记偏好在刷新后恢复。
+- **Observe** 支持直接输入经纬度或点击地球选点。可以先选地点，之后再选卫星。面板显示方位、高度、斜距和日照，可搜索从地图当前时刻开始的 24 小时内下一次几何过境。时间均为 UTC，升落以几何地平线为准；地形、天气和当地遮挡会影响实际观测。
+- 时间轴左右箭头分别倒放和正放，重复点击依次切换 2、4、8、16、32、64 倍。中央按钮回到当前时间并以 1 倍速播放，左右拖动直线时间轴可以暂停选时，中央指针指示当前时刻，两侧显示月份。
+- 视角操作：左键或中键拖动旋转，Shift + 中键拖动平移，滚轮或 Ctrl + 中键拖动缩放。
+
+地图的各类轨道按同一连续时钟播放。TLE 由 SGP4 传播并转换到地心 ICRF，后台提前准备每 12 秒的位置和速度；星历目标直接读取原始分段样本，月心星历叠加月球状态。两者均用三次 Hermite 插值计算帧时刻的位置。TLE 区间内的直接传播校验超出 2 米时，会重估切向速度并复核，仍异常的目标回到直接传播。2 米是插值校验门限，实际轨道误差还取决于数据源及历元。轨道线按原始轨道采样，实线与虚线在当前帧的卫星位置相接。
+
+在 **Settings → Satellites → Display mode** 切换两种模式。首次打开使用 **Physical**。本体球整体亮度由该卫星接收到的太阳光决定，包括可见太阳面积和日心距离。从各个方向观察，受光相同时球面亮度一致。**Body size** 可调 0.1–100×，默认 1× 使用目录直径。相同光照下，拉远相机时球体缩小，已分辨表面的亮度保持稳定。投影小于一个像素时，画面按整个球的反射通量合成光点。进入本影时直接反射光消失。缺少目录尺寸时，物理视图沿用 3 米绘图假设。**Halo size** 可调 0–128×，以目录本体半径为单位。调大后光晕覆盖更多像素、总亮度增加；设为 0 仅显示本体。**Halo brightness** 单独控制光晕亮度，范围为 0–64×，默认 1×。设为 0 可关闭光晕。本体亮度只随卫星受光量变化。光晕设置在刷新后恢复。手动切到 **Marker** 可用固定标记查看所有有有效位置且未被天体遮挡的卫星。刷新恢复上次选择的模式。**Observe → Visual magnitude calculator** 可输入直径、几何反照率、距离、相位角和受光比例估算 V 星等，或采用所选站点和目标的当前几何关系。优先采用目标尺寸和随站 NORAD 尺寸表，缺少直径时可手动输入。默认反照率为 0.20。姿态变化、太阳翼、镜面闪光及大气消光会影响实测亮度。
+
+地图提供三个以地心为原点的参考系。**Earth inertial** 采用 ICRF 轴。**Earth–Moon rotating** 的 +X 指向当时的月球，**Sun–Earth rotating** 的 −X 指向当时的太阳。轨迹的每个点都使用该点时刻的参考系。月心星历先加上同一时刻的地心月球位置，再按选定的参考系显示，因此绕月器在地心惯性系中可以呈现一条随月球前进的曲线。选中卫星后，Inspector 的 **Orbit solution** 显示当前弧段的来源、解算类型和输入坐标中心。标为 **Extrapolated** 的弧段延伸到了原解的有效观测弧之外。
+
+**Settings → Reference orbits** 可分别勾选 CSS（天宫）、ISS、地球静止参考环和月球绕地轨道。空间站沿用数据包中的轨道，月球采用包内地心星历，过去为实线、未来为虚线。静止参考环是地心半径 42,164 公里的理想赤道圆。滚轮缩小可依次看全参考环和月球轨道。更换数据包时保留勾选偏好，缺少的空间站标为不可用。
+
+勾选 CSS 或 ISS 参考轨道后，视野内且未受遮挡的空间站会优先显示名称和当前位置圈。定位圈独立于卫星反光，在本影中仍可指示位置。Moon orbit 控制月球轨道线，月球名称与定位圈按下方地月缩放规则显示。静止参考环仅表示理想轨道。
+
+名称自动避让。每个显示名称或已选中的目标都有同色定位圈；定位圈是地图标记。控制台可用 `Orbitarium.setSatelliteVisibility({showTleLabels: false})` 隐藏普通 TLE 名称，悬停、选中或启用参考轨道的目标仍可显示名称。
+
+名称数量随窗口宽度调整，每 30 个 CSS 像素约留一个名额，总预算为 12–48 个。选中、悬停、参考目标和地月名称优先放置，剩余名额按知名度分配。同一 104 × 24 CSS 像素网格最多放一个普通名称，同名只标一次，跨网格的文字也会避让。知名名单包含 ISS、天宫、哈勃、钱德拉和韦布。同等知名度按目标 ID 稳定排序。
+
+默认反光门槛为 0，处于本影的可见目标也能显示名称。控制台运行 `Orbitarium.setSatelliteVisibility({minLabelSignal: 0.06})` 可先过滤弱反光目标的普通名称，再按当前顺序排布；门槛范围为 0–1。运行 `Orbitarium.setSatelliteVisibility({maxLabels: 'auto', minLabelSignal: 0, labelSort: 'notability'})` 可恢复默认名称设置。`maxLabels` 也接受非负整数来指定普通名称上限，0 关闭普通名称，null 取消数量上限。排序还可选 `brightness`（亮度）或 `updated`（更新时间，缺少时取 TLE 历元）。
+
+地球或月球的投影直径缩小到约 72 个 CSS 像素时，地图自动标出可见天体的名称。单击 **Earth** 或 **Moon** 可直接拉近并居中，月球视角会随月球移动。
+
+可用 `Orbitarium.setSatelliteVisibility({haloSize: 4, haloBrightness: 1})` 调整卫星光晕，用 `Orbitarium.getSatelliteVisibility()` 查看当前设置。
+
+星空由两层组成。底图采用 NASA/Goddard Space Flight Center Scientific Visualization Studio 的 [Deep Star Maps 2020](https://svs.gsfc.nasa.gov/4851/) 独立银河层 `milkyway_2020_4k.exr`。源图已剔除 Hipparcos/Tycho 亮星前景，离线页面只内嵌转换后的 4096 × 2048 JPEG。全天图按 J2000 赤道坐标投影，跨 12h 接缝循环采样，南北天极单独采样。
+
+前景绘制 [ESA Hipparcos 主星表](https://vizier.cds.unistra.fr/viz-bin/VizieR?-source=I/239/hip_main) 中有坐标且 V < 8 的 41,054 颗恒星，每个 HIP 编号绘制一次。方向取 ICRS 星表坐标，有自行数据时推至 J2000.0。V 星等决定显示亮度，B−V 决定近似显示颜色，缺失色指数时使用中性色。这个亮星前景的极限星等为 8，没有补绘 NASA 前景的全部暗星。星点为屏幕空间的光斑，亮度经过显示压缩。
+
+```js
+Orbitarium.setSkyAppearance({starSize: 0.8, starBrightness: 1, milkyWayBrightness: 1});
+Orbitarium.getSkyAppearance();
+```
+
+三个参数均为相对于默认显示的倍率，范围 0 至 4，默认 1。可单独将某一层的亮度设为 0 检查另一层。设置保存在当前浏览器，刷新后恢复。
+
+过度外推的 TLE 有时会让 SGP4 返回数值有限但明显失真的位置。地图在 TEME 坐标中检查一秒位移。对地球束缚轨道，若位移推得的速度比当地逃逸速度高出 5% 以上，该时刻视为无有效位置，绘制轨迹时在无效采样处断开。通过此检查的轨道仍受原始数据精度和历元限制。
+
+地球大气和气辉采用独立的晴空辐射传输模型。物理参数、可见谱线、定量查询示例及精度范围见[大气模型说明](docs/atmosphere.md)。
+
+要把本机当前数据发布为静态地图，在项目目录运行以下两条命令。第一条将数据库中当前选用的轨道包及其导入数据写入快照，第二条将快照和默认配置嵌入 HTML。
+
+```powershell
+python scripts/export_library.py
+node scripts/build_site.mjs --package data/exports/orbitarium.zip --config web/map/config.json
+```
+
+直接运行 `npm run build` 可用上游目录构建静态地图，`npm run pack` 仅生成 ZIP。输入和校验规则见[数据包说明](docs/orbit-package.md)。过境条件和亮度模型见[地面观测说明](docs/ground-observations.md)。
+
+## 原有 Inspector 工作区
+
+下面是独立 Inspector 页面的使用说明。运行 `npm run build:inspector` 后打开 `dist/inspector.html`。
+
+打开 [dist/inspector.html](dist/inspector.html)。窄屏先打开 **Targets**。
+
+左侧 **Targets** 按当前轨道的载入来源分为五组。**TLE catalogs** 包含 KeepTrack、CelesTrak 和本地 TLE。**JPL Horizons** 和 **NASA SSCWeb** 显示从对应服务载入的目标。本地 Inspector 和主地图从本机数据库读取已保存的轨迹，显示范围取决于数据覆盖。**MPC / NEOCP** 显示通过 **NEOCP lookup** 成功取得轨迹的候选体。**Cislunar Eye** 包含随程序提供或通过 **Fetch catalog** 更新的原生目录。在线查询匹配已有目标时，该条目移入相应来源组。Inspector 的 **Loaded from** 显示相同分组。
+
+在 **Targets → TLE catalogs** 中可以使用以下操作。
+
+- 点击分组左侧的圆形图标可显示或隐藏整组卫星。首次显示会切到 Earth 视图。
+- 在原有搜索框中输入名称或 NORAD 编号，例如 ISS 的 25544。单击名称在 Inspector 查看卫星信息，双击名称跟随目标。行左侧的圆点单独控制该卫星的显示和隐藏。
+- **Orbit filter** 可按低轨、地球同步、极轨或近极轨筛选目录。默认 **All orbits**，同一颗卫星可同时符合低轨和近极轨条件。
+- 每页最多显示 50 条匹配结果，使用 **Next** 和 **Previous** 翻页。
+- **Import folder** 读取所选文件夹及子目录中的 TLE，也可以用 **Import files** 多选文件。支持 `.tle`、`.2le`、`.3le`、TLE 文本 `.txt`，以及带两行 TLE 字段的 KeepTrack JSON。文件在浏览器本地解析。
+- **Merge source** 选择 CelesTrak 的 Space stations、Starlink 等在线目录后自动合并；**Refresh source** 重新读取当前来源。每个 NORAD 编号保留最新 TLE 历元。面板显示新增、更新、较旧或同历元、无效记录的统计和首个错误原因。
+- 在本地完整版导入及在线合并的轨道写入本机 SQLite，刷新后重新读取。原生目标有相同 NORAD 编号时，Inspector 的 **Matched TLE → View TLE orbit** 可查看这套 TLE 的来源、历元和轨迹；原生星历继续使用原有数据源。
+
+## 在线载入地月与深空轨道
+
+运行 `python -B scripts/online.py --open` 启动服务，在浏览器打开 `http://127.0.0.1:8766/inspector.html`，展开 **Targets → Online orbit data**。
+
+- **Cislunar Eye → Fetch catalog** 检查上游最新发布版。发现新版本后，程序下载并校验整套目录、轨迹和时间轴，再载入页面。下次打开仍可使用取回的版本。**Published** 是上游发布时间，**checked** 是本次查询时间，两者均为 UTC。
+- **JPL Horizons** 可输入目录内的航天器名称（如 `LRO`、`JWST`）或 Horizons 航天器编号（如 `-85`）。点 **Fetch** 后，程序向 JPL 查询当前页面时间窗内的位置与速度，载入当前会话并选中目标。Inspector 显示来源与取回时间。连接失败或所选窗口无覆盖时，查询框下方会显示原因，当前轨迹仍可查看。
+- **NASA SSCWeb → List missions** 在线读取任务目录，列出覆盖当前页面时间窗的轨迹产品。选择 **ACE** 或 **ARTEMIS_P1** 等条目，点 **Fetch** 即可载入当前会话并查看 Inspector。名称带 **Predict** 的条目是预测产品。面板显示实际载入的 UTC 范围，轨迹在数据中断处断开。位置来自 SSCWeb，速度由相邻位置样本估算。
+- 直接打开 `dist/index.html` 可离线读取随站发布的数据。在本地服务入口打开地图或 Inspector 后可以导入或在线更新。
+
+## 重新构建
+
+在项目目录打开 PowerShell 并运行以下命令。需要 Node.js、npm 和 Git。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\integrate-leo.ps1
+```
+
+脚本在缺少 dist/data 时从本地 Git 的 origin/gh-pages 提取已发布的地月星历，并读取相邻 JingDun-KeepTrack 项目的星表快照。也可以用 -Catalog 指定其他 KeepTrack JSON 文件。KeepTrack 更新后重跑脚本即可刷新本地星表数据。
+
+[星表格式、筛选和分类说明](docs/history/keeptrack-integration-guide.md)

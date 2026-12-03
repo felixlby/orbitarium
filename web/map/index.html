@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Orbitarium orbit map. Milky Way by NASA/Goddard Space Flight Center Scientific Visualization Studio. Bright stars from the ESA Hipparcos Catalogue.">
+<title>Orbitarium</title><link rel="icon" href="{{ICON}}">
+<style>{{WORKSPACE_STYLE}}</style></head><body>
+<main aria-label="Orbitarium map"><canvas id="map" tabindex="0" aria-label="Orbit map" aria-describedby="help"></canvas>
+<canvas id="labels" aria-hidden="true"></canvas></main>
+<section id="orbitarium" aria-label="Orbitarium">
+  <header class="orbit-nav">
+    <div class="orbit-brand"><i class="orbit-emblem" aria-hidden="true"></i>Orbitarium</div>
+    <div class="orbit-quick" aria-label="Map controls">
+      <details class="orbit-quick-menu" name="orbit-map-quick">
+        <summary aria-label="Focus on a celestial body"><i class="orbit-icon" aria-hidden="true">◎</i><span data-body-label>Earth</span><i class="orbit-icon" aria-hidden="true">⌄</i></summary>
+        <div class="orbit-quick-panel" role="group" aria-label="Celestial bodies">
+          <button type="button" data-body="Earth" aria-pressed="true">Earth</button>
+          <button type="button" data-body="Moon" aria-pressed="false">Moon</button>
+        </div>
+      </details>
+      <details class="orbit-quick-menu" name="orbit-map-quick">
+        <summary aria-label="Reference frame, Earth inertial selected">
+          <i class="orbit-icon" aria-hidden="true">⌖</i>
+          <span data-frame-label>Earth inertial</span><span class="orbit-quick-short" data-frame-short>ECI</span>
+          <i class="orbit-icon" aria-hidden="true">⌄</i>
+        </summary>
+        <div class="orbit-quick-panel orbit-quick-frames" role="group" aria-label="Reference frames">
+          <button type="button" data-frame="ECI" aria-pressed="true">Earth inertial</button>
+          <button type="button" data-frame="EM" aria-pressed="false">Earth–Moon rotating</button>
+          <button type="button" data-frame="SE" aria-pressed="false">Sun–Earth rotating</button>
+        </div>
+      </details>
+    </div>
+  </header>
+
+  <nav class="orbit-rail" aria-label="Workspace">
+    <button type="button" data-page="targets" aria-controls="orbit-targets-panel" aria-expanded="false"><i class="orbit-icon" aria-hidden="true">⊕</i><span>Targets</span></button>
+    <button type="button" data-page="import" aria-controls="orbit-import-panel" aria-expanded="false"><i class="orbit-icon" aria-hidden="true">⇩</i><span>Import</span></button>
+    <button type="button" data-page="settings" aria-controls="orbit-settings-panel" aria-expanded="false"><i class="orbit-icon" aria-hidden="true">≡</i><span>Settings</span></button>
+    <button type="button" data-page="observe" aria-controls="orbit-observe-panel" aria-expanded="false"><i class="orbit-icon" aria-hidden="true">⌖</i><span>Observe</span></button>
+  </nav>
+
+  <div class="orbit-workspace" data-panel="">
+    <aside class="orbit-sidebar" aria-label="Workspace popover" hidden>
+    <section class="orbit-targets" data-panel-view="targets" id="orbit-targets-panel" hidden aria-labelledby="orbit-preview-targets">
+      <div class="orbit-side-title"><h2 id="orbit-preview-targets">Targets</h2><button type="button" class="orbit-close" data-close-panel aria-label="Close Targets">×</button></div>
+      <label class="orbit-search"><i class="orbit-icon" aria-hidden="true">⌕</i><input type="search" aria-label="Search targets" placeholder="Name, ID, source or orbit"></label>
+      <div class="orbit-directory-tools">
+        <label>Group by <select data-group-mode><option value="source">Data source</option><option value="orbit">Orbit</option></select></label>
+      </div>
+      <div class="orbit-directory"></div>
+      <p class="orbit-no-results" hidden>No matching targets.</p>
+    </section>
+
+    <section data-panel-view="import" id="orbit-import-panel" hidden aria-labelledby="orbit-preview-import">
+      <div class="orbit-side-title"><h2 id="orbit-preview-import">Import</h2><button type="button" class="orbit-close" data-close-panel aria-label="Close Import">×</button></div>
+      <div class="orbit-import" role="group" aria-label="Import options">
+        <label>Method
+          <select data-method>
+            <option value="package">Open Data Package</option>
+            <option value="tle">Import TLE Files</option>
+            <option value="folder">Import TLE Folder</option>
+            <option value="online">Fetch Online Data</option>
+          </select>
+        </label>
+        <label data-source-field hidden>Source
+          <select data-source>
+            <option value="celestrak">CelesTrak</option>
+            <option value="sscweb">NASA SSCWeb</option>
+            <option value="mpc">MPC / NEOCP</option>
+            <option value="horizons">JPL Horizons</option>
+            <option value="catalog">Cislunar Eye</option>
+          </select>
+        </label>
+        <label data-channel-field="celestrak" hidden>Catalog <select data-tle-source></select></label>
+        <label data-channel-field="sscweb" hidden>Mission <select data-mission disabled><option>List available missions</option></select></label>
+        <label data-channel-field="mpc" hidden>Candidate <input data-designation list="map-neocp-options" maxlength="8" autocomplete="off" spellcheck="false"><datalist id="map-neocp-options"></datalist></label>
+        <label data-channel-field="horizons" hidden>Spacecraft name or JPL ID <input data-horizons placeholder="e.g. JWST or -170" autocomplete="off"></label>
+        <button type="button" class="orbit-link" data-candidate-list hidden>List NEOCP candidates</button>
+        <button class="orbit-link" type="button" data-import-action>Choose ZIP…</button>
+        <small data-active-package></small>
+        <button class="orbit-link" type="button" data-use-published hidden>Use published ZIP</button>
+        <input type="file" data-file id="package" accept=".zip" hidden>
+        <input type="file" data-folder webkitdirectory multiple hidden>
+        <progress data-import-progress max="1" aria-label="Import progress" aria-describedby="import-feedback" hidden></progress>
+        <p class="orbit-feedback" id="import-feedback" role="status"></p>
+      </div>
+    </section>
+
+    <section class="orbit-preferences" data-panel-view="settings" id="orbit-settings-panel" hidden aria-labelledby="orbit-preview-settings">
+      <div class="orbit-side-title"><h2 id="orbit-preview-settings">Settings</h2><button type="button" class="orbit-close" data-close-panel aria-label="Close Settings">×</button></div>
+      <nav class="orbit-settings-nav" aria-label="Settings sections">
+        <button type="button" data-section="satellites" aria-pressed="true">Satellites</button>
+        <button type="button" data-section="sky" aria-pressed="false">Sky</button>
+        <button type="button" data-section="layers" aria-pressed="false">Layers</button>
+        <button type="button" data-section="orbits" aria-pressed="false">Reference orbits</button>
+      </nav>
+      <form class="orbit-form">
+        <section data-section-view="satellites" aria-labelledby="orbit-settings-sat">
+          <h3 class="orbit-sr" id="orbit-settings-sat">Satellites</h3>
+          <label class="orbit-setting"><span>Display mode</span>
+            <select name="mode"><option value="physical">Physical · reflected light</option><option value="marker">Marker · all satellites</option></select>
+          </label>
+          <label class="orbit-setting"><span>Marker diameter</span>
+            <input type="number" name="markerSizePx" min="0.01" max="32" step="any" value="2"><span class="orbit-unit">px</span>
+          </label>
+          <label class="orbit-setting"><span>Body size<small>1× uses the catalog diameter</small></span>
+            <input type="range" name="bodyScale" min="0.1" max="100" step="0.1" value="1"><output>1.00×</output>
+          </label>
+          <label class="orbit-setting"><span>Halo size<small>Scale in catalog body radii · 0 turns off the glow</small></span>
+            <input type="range" name="haloSize" min="0" max="128" step="0.25" value="4"><output>4.00×</output>
+          </label>
+          <label class="orbit-setting"><span>Halo brightness</span>
+            <input type="range" name="haloBrightness" min="0" max="64" step="0.01" value="1"><output>1.00×</output>
+          </label>
+          <label class="orbit-setting"><span>TLE target labels<small>Show ordinary TLE names in the viewport</small></span>
+            <input type="checkbox" name="showTleLabels" checked>
+          </label>
+          <label class="orbit-setting"><span>Label limit</span>
+            <select name="labelLimit"><option value="auto">Auto</option><option value="unlimited">Unlimited</option><option value="custom">Custom</option></select>
+          </label>
+          <label class="orbit-setting" data-custom-label-limit hidden><span>Maximum labels</span><input type="number" name="maxLabels" min="0" step="1" value="48"></label>
+          <label class="orbit-setting"><span>Minimum label signal</span><input type="range" name="minLabelSignal" min="0" max="1" step="0.01" value="0"><output>0.00</output></label>
+          <label class="orbit-setting"><span>Label order</span>
+            <select name="labelSort"><option value="notability">Notability</option><option value="updated">Most recent</option><option value="brightness">Brightness</option></select>
+          </label>
+        </section>
+        <section data-section-view="sky" aria-labelledby="orbit-settings-sky" hidden>
+          <h3 class="orbit-sr" id="orbit-settings-sky">Sky</h3>
+          <label class="orbit-setting"><span>Star size</span>
+            <input type="range" name="starSize" min="0" max="4" step="0.01" value="1"><output>1.00×</output>
+          </label>
+          <label class="orbit-setting"><span>Star brightness</span>
+            <input type="range" name="starBrightness" min="0" max="4" step="0.01" value="1"><output>1.00×</output>
+          </label>
+          <label class="orbit-setting"><span>Milky Way brightness</span>
+            <input type="range" name="milkyWayBrightness" min="0" max="4" step="0.01" value="1"><output>1.00×</output>
+          </label>
+        </section>
+        <section data-section-view="layers" aria-label="Map layers" hidden>
+          <label class="orbit-setting"><span>Country borders</span><input type="checkbox" name="borders"></label>
+          <label class="orbit-setting"><span>Place names</span><input type="checkbox" name="placeNames"></label>
+          <label class="orbit-setting"><span>Constellations</span><input type="checkbox" name="constellations"></label>
+        </section>
+        <section id="references" data-section-view="orbits" aria-labelledby="orbit-settings-orbits" hidden>
+          <h3 class="orbit-sr" id="orbit-settings-orbits">Reference orbits</h3>
+          <label class="orbit-setting"><span>CSS (Tiangong)<small></small></span><input type="checkbox" name="css" value="css" disabled></label>
+          <label class="orbit-setting"><span>International Space Station<small></small></span><input type="checkbox" name="iss" value="iss" disabled></label>
+          <label class="orbit-setting"><span>Geostationary ring<small></small></span><input type="checkbox" name="geo" value="geo" disabled></label>
+          <label class="orbit-setting"><span>Moon orbit<small></small></span><input type="checkbox" name="moon" value="moon" disabled></label>
+        </section>
+        <div class="orbit-settings-footer"><button class="orbit-link" type="reset">Restore defaults</button><small role="status" data-settings-status></small></div>
+      </form>
+    </section>
+
+    <section class="orbit-preferences" data-panel-view="observe" id="orbit-observe-panel" hidden aria-labelledby="orbit-observe-title">
+      <div class="orbit-side-title"><h2 id="orbit-observe-title">Observe</h2><button type="button" class="orbit-close" data-close-panel aria-label="Close Observe">×</button></div>
+      <div data-observer-panel></div>
+    </section>
+    </aside>
+
+    <aside class="orbit-inspector" aria-labelledby="orbit-preview-inspector" hidden>
+      <div class="orbit-side-title"><h2 id="orbit-preview-inspector">Inspector</h2><button type="button" class="orbit-close" data-close-inspector aria-label="Close Inspector">×</button></div>
+      <div class="orbit-inspector-data">
+        <span class="orbit-readout-label">TARGET</span>
+        <h3 data-target-name></h3>
+        <dl>
+          <div><dt>Source</dt><dd data-target-source></dd></div>
+          <div><dt>Catalog ID</dt><dd data-target-id></dd></div>
+          <div><dt>Orbit region</dt><dd data-target-region></dd></div>
+          <div><dt>Coverage / epoch</dt><dd data-target-coverage></dd></div>
+          <div><dt>Orbit solution</dt><dd data-target-solution></dd></div>
+          <div><dt>Visibility</dt><dd data-target-visibility></dd></div>
+          <div><dt>Color</dt><dd><span class="orbit-inspector-color" data-target-color aria-hidden="true"></span><span data-target-color-mode></span></dd></div>
+        </dl>
+        <div class="orbit-inspector-actions">
+        <button type="button" class="orbit-link" data-focus-target>Follow</button>
+          <button type="button" class="orbit-link orbit-color-reset" data-reset-target-color hidden>Use group color</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <section id="orbit-color-palette" class="orbit-color-palette" role="dialog" aria-labelledby="orbit-color-title" hidden>
+    <div class="orbit-side-title"><h2 id="orbit-color-title">Color</h2><button class="orbit-close" type="button" data-close-palette aria-label="Close color palette">×</button></div>
+    <div class="orbit-palette-grid"></div>
+  </section>
+
+  <div class="orbit-provenance" data-provenance hidden></div>
+  <footer class="orbit-timeline" aria-label="Timeline">
+    <div class="orbit-track">
+      <label class="orbit-sr" for="map-time">UTC time</label>
+      <div class="orbit-scrub">
+        <div class="orbit-clock"><p><span data-date>—</span> <span class="orbit-utc">UTC</span></p><time data-clock>—:—:—</time></div>
+        <div class="orbit-transport" aria-label="Playback">
+          <button type="button" data-direction="-1" aria-label="Play in reverse" title="Reverse at 2×, 4×, 8×, 16×, 32× or 64×" aria-pressed="false"><i class="orbit-icon" aria-hidden="true">◀</i></button>
+          <button type="button" class="orbit-reset-time" data-reset-time aria-label="Return to now and play" title="Return to now and play at 1×"><i class="orbit-icon" aria-hidden="true">↺</i></button>
+          <button type="button" data-direction="1" aria-label="Play forward" title="Play forward at 2×, 4×, 8×, 16×, 32× or 64×" aria-pressed="false"><i class="orbit-icon" aria-hidden="true">▶</i></button>
+        </div>
+        <div class="orbit-play-state">
+          <button type="button" data-play aria-label="Pause" aria-pressed="true">Ⅱ</button>
+          <select data-rate aria-label="Playback rate">
+            <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option>
+            <option value="2">2×</option><option value="4">4×</option><option value="5">5×</option><option value="8">8×</option><option value="10">10×</option>
+            <option value="16">16×</option><option value="30">30×</option><option value="32">32×</option><option value="60">60×</option><option value="64">64×</option>
+          </select>
+        </div>
+        <canvas class="orbit-year-axis" aria-hidden="true"></canvas>
+        <input id="map-time" type="range" min="0" max="86400" value="0" disabled step="1">
+      </div>
+    </div>
+  </footer>
+</section>
+<p id="help" class="orbit-sr">Drag the left or middle button to orbit. Shift + middle drag pans. Scroll or Ctrl + middle drag zooms. Hover or select a target to show its orbit. Double-click to follow. Escape closes panels or clears selection. Press O or drop an orbit package to open it.</p>
+<div id="status" role="status">Loading orbit map…</div>
+<script id="map-config" type="application/json">{{CONFIG}}</script>
+<script id="offline" type="application/octet-stream">{{PACKAGE}}</script>
+<script>{{SCRIPT}}</script></body></html>

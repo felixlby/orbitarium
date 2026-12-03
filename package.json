@@ -1,0 +1,25 @@
+{
+  "name": "orbitarium",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "import": "~/.venvs/astro313/bin/python -I scripts/import_mmx.py",
+    "fixture": "CLE_NOW=2026-10-21T13:00:00Z ~/.venvs/astro313/bin/python -I tests/fixtures/make_fixture.py",
+    "build": "node scripts/build_site.mjs",
+    "pack": "node scripts/build_site.mjs --pack-only",
+    "build:inspector": "node scripts/build_inspector.mjs",
+    "build:fixture": "node scripts/build_inspector.mjs --data build/fixture/data --out build/fixture/index.html",
+    "test": "node --test tests/*.test.mjs",
+    "test:browser": "node tests/browser.mjs",
+    "test:dist": "node tests/map-browser.mjs",
+    "test:inspector": "node tests/browser.mjs --dist --no-fixture"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.0",
+    "playwright": "1.58.2"
+  },
+  "dependencies": {
+    "fflate": "0.8.2",
+    "satellite.js": "6.0.1"
+  }
+}

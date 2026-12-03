@@ -1,0 +1,534 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFile, mkdir } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { createServer } from 'node:http';
+import path from 'node:path';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+import { build } from 'esbuild';
+import { unzipSync, zipSync, strToU8 } from 'fflate';
+import { decodeTrack } from '../web/loader.js';
+import { sampleTrack } from '../web/states.js';
+
+const root = fileURLToPath(new URL('../',import.meta.url));
+const html = await readFile(path.join(root,'dist/index.html')), archive = await readFile(path.join(root,'dist/orbitarium.zip'));
+const raw = unzipSync(archive), json = name => JSON.parse(Buffer.from(raw[name]).toString());
+const core = json('context.json'), manifest = json('manifest.json'), catalog = json('catalog.json'), t = core.meta.now_ms || Date.parse(core.meta.now_utc);
+const s = new Float64Array(6); sampleTrack(decodeTrack(core.sun.track),t,s);
+const len = Math.hypot(...s.slice(0,3)), x = s[0]/len, y = s[2]/len, z = -s[1]/len;
+const c = Math.cos(.68), sn = Math.sin(.68), dx = c*x+sn*z, dz = -sn*x+c*z, h = Math.hypot(dx,dz);
+const tracks = {}, rows = catalog.targets.filter(r => r.orbit?.kind === 'tle').slice(0,100);
+for (const [i,source] of ['catalog','horizons','sscweb','request'].entries()) {
+  const id = 'probe-'+source, offset = (i-1.5)*.45, scale = 6378.137;
+  const pos = [(1.9*dx+offset*dz/h)*scale, -(1.9*dz-offset*dx/h)*scale, 1.9*y*scale];
+  const rv = Float64Array.from([...pos,0,.01,0,...pos,0,.01,0]);
+  tracks[id] = {dtype:'f64',center:'earth',segments:[{t0_ms:t-3600000,n:2,step_s:7200,rv:Buffer.from(rv.buffer).toString('base64'),src:source,quality:'ref'}]};
+  rows.unshift({id,name:id,source,updated_utc:new Date(t).toISOString(),regime:'OTHER',orbit:{kind:'samples',file:'probe.json',key:id}});
+}
+const fixtureFiles = {};
+// Place two stationary probes on opposite sides of the globe, separated horizontally on screen.
+for (const [id,distance,offset] of [['near-limb-test',4.6-1/6378.137,0],['far-limb-test',-1.05,.22]]) {
+  const p = [(distance*dx+offset*dz/h)*6378.137,-(distance*dz-offset*dx/h)*6378.137,distance*y*6378.137];
+  if (id==='near-limb-test') {
+    // Lift the close-up probe above the row of pickable labels.
+    p[0]-=.14*dx*y/h; p[1]+=.14*dz*y/h; p[2]+=.14*h;
+  }
+  const rv = Float64Array.from([...p,0,0,0,...p,0,0,0]);
+  tracks[id] = {dtype:'f64',center:'earth',segments:[{t0_ms:t-3600000,n:2,step_s:7200,rv:Buffer.from(rv.buffer).toString('base64'),src:'catalog',quality:'ref'}]};
+  rows.push({id,name:id,diameterM:3,source:'catalog',regime:'OTHER',orbit:{kind:'samples',file:'probe.json',key:id}});
+}
+manifest.files = {};
+function member(name,data) {
+  fixtureFiles[name] = data;
+  manifest.files[name] = { bytes:data.length, sha256:createHash('sha256').update(data).digest('hex') };
+}
+member('context.json',raw['context.json']);
+member('catalog.json',strToU8(JSON.stringify({...catalog,targets:rows})));
+member('probe.json',strToU8(JSON.stringify(tracks)));
+const tle = json('tle.json');
+member('tle.json',strToU8(JSON.stringify(Object.fromEntries(rows.filter(r=>r.orbit.kind==='tle').map(r=>[r.norad,tle[r.norad]])))));
+fixtureFiles['manifest.json'] = strToU8(JSON.stringify(manifest));
+const fixture = Buffer.from(zipSync(fixtureFiles));
+function embedFixture(bytes) {
+  const source=html.toString(), tag='<script id="offline" type="application/octet-stream">';
+  const start=source.indexOf(tag), end=source.indexOf('</script>',start);
+  assert.ok(start>=0 && end>start);
+  return source.slice(0,start+tag.length)+bytes.toString('base64')+source.slice(end);
+}
+const fixtureHtml=embedFixture(fixture);
+const corruptedFixture=Buffer.from(zipSync({...fixtureFiles,'probe.json':strToU8('{}')}));
+const server = createServer((req,res) => {
+  const payload = req.url==='/broken/index.html' ? embedFixture(corruptedFixture) :
+    {'/site/index.html':html,'/fixture/index.html':fixtureHtml}[req.url];
+  if (!payload) {res.writeHead(404).end(); return;}
+  res.setHeader('Content-Type',req.url.endsWith('.zip')?'application/zip':'text/html'); res.end(payload);
+});
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+const systemChrome = process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA,'ms-playwright','chromium-1255','chrome-win64','chrome.exe');
+const exe = process.env.CHROME_PATH || (systemChrome && existsSync(systemChrome) ? systemChrome : undefined);
+let browser;
+try {
+  browser = await chromium.launch({executablePath:exe,headless:true});
+  const page = await browser.newPage({viewport:{width:1100,height:760}});
+  const errors = [], requests = [];
+  page.on('pageerror',e=>errors.push(e.message)); page.on('request',r=>requests.push(r.url()));
+  page.on('console',message=>{ if (message.type()==='error' && /shader|WebGL/i.test(message.text())) errors.push(message.text()); });
+  // Observe actual labels and WebGL line-strip draws without adding instrumentation to the viewer.
+  await page.addInitScript(() => {
+    const canvas = CanvasRenderingContext2D.prototype, gl = WebGL2RenderingContext.prototype;
+    const clear = canvas.clearRect, text = canvas.fillText, arc = canvas.arc;
+    window.mapRings = [];
+    window.earthDraws = 0;
+    canvas.arc = function(x,y,r,...rest){
+      if(this.canvas.id==='labels') window.mapRings.push({x,y,r,color:this.strokeStyle});
+      if(this.canvas.classList.contains('orbit-year-axis')) window.playheadX=x;
+      return arc.call(this,x,y,r,...rest);
+    };
+    window.mapLabels = {}; window.mapCenters = {}; window.mapLines = 0; window.mapBatches = 0; window.mapPoints = 0;
+    canvas.clearRect = function(...args){ if (this.canvas.id==='labels') {window.mapLabels={}; window.mapRings=[]; window.mapLines=0; window.mapBatches=0;} return clear.apply(this,args); };
+    canvas.fillText = function(name,x,y,...rest){
+      if (this.canvas.classList.contains('orbit-year-axis') && name==='Nov') window.novemberX=x;
+      if(this.canvas.id==='labels') {
+        window.mapLabels[name]=[x+3,y-4];
+        window.mapCenters[name]=window.mapRings.at(-1);
+      }
+      return text.call(this,name,x,y,...rest);
+    };
+    for (const method of ['drawArrays','drawElements']) {
+      const draw = gl[method];
+      gl[method] = function(mode,...args){
+      if (mode===this.TRIANGLES && args[0]===128*63*6) window.earthDraws++;
+      if (mode === this.LINE_STRIP || mode === this.LINE_LOOP) window.mapLines++;
+      if (mode === this.LINES) window.mapBatches++;
+      if (mode === this.POINTS) {
+        const program = this.getParameter(this.CURRENT_PROGRAM), size = this.getUniformLocation(program,'size');
+        if (size) {
+          window.mapPoints++;
+          if (window.omitMarkers) return;
+        }
+      }
+      return draw.call(this,mode,...args);
+    };
+    }
+  });
+  const afterPackage = Date.parse(core.meta.window.stop_utc) + 5*86400000;
+  await page.clock.setSystemTime(new Date(afterPackage));
+  const ready = () => page.waitForFunction(()=>document.querySelector('#status').hidden && Object.keys(window.mapLabels).length);
+  await page.goto('http://127.0.0.1:'+server.address().port+'/site/index.html'); await ready();
+  const displayed = Date.parse(await page.locator('[data-clock]').getAttribute('datetime'));
+  assert.ok(displayed >= afterPackage && displayed < afterPackage + 60000,'opening an old package starts at wall time');
+  assert.ok(!requests.some(u=>u.endsWith('.zip')),'static edition reads the embedded archive');
+  const provenance=await page.locator('[data-provenance]').innerText();
+  assert.ok(provenance.startsWith(manifest.dataSource ? 'Static package · '+manifest.dataSource+' · Updated ' : 'Static package · Updated '));
+  assert.match(provenance,/Updated \d{4}-\d{2}-\d{2}/);
+  assert.equal(await page.evaluate(()=>window.mapLines),0);
+  const bodyFrames=await page.evaluate(async()=>{
+    const before=window.earthDraws;
+    for (let i=0;i<12;i++) await new Promise(requestAnimationFrame);
+    return window.earthDraws-before;
+  });
+  assert.ok(bodyFrames>=11,'Earth redraws during each playback frame, including within a single UTC second');
+  await mkdir(path.join(root,'build/screens'),{recursive:true});
+  await page.screenshot({path:path.join(root,'build/screens/map-open.png')});
+  const targetsPanel = page.getByRole('button',{name:'Targets',exact:true});
+  if (await targetsPanel.getAttribute('aria-expanded') === 'true') await targetsPanel.click();
+  const settingsPanel = page.getByRole('button',{name:'Settings',exact:true});
+  async function toggleReferences() {
+    const opening = await settingsPanel.getAttribute('aria-expanded') !== 'true';
+    await settingsPanel.click();
+    if (opening && await page.locator('#references').isHidden()) {
+      await page.getByRole('button',{name:'Reference orbits',exact:true}).click();
+    }
+  }
+  const defaults=await page.evaluate(()=>window.Orbitarium.getSatelliteVisibility());
+  assert.deepEqual(defaults,{mode:'physical',showTleLabels:true,markerSizePx:2,bodyScale:1,haloSize:4,haloBrightness:1,
+    maxLabels:'auto',minLabelSignal:0,labelSort:'notability'});
+  await settingsPanel.click();
+  await page.getByLabel('Display mode').selectOption('marker');
+  await page.reload(); await ready();
+  assert.equal(await page.evaluate(()=>window.Orbitarium.getSatelliteVisibility().mode),'marker');
+  await page.evaluate(()=>window.Orbitarium.setSatelliteVisibility({maxLabels:0}));
+  await page.waitForFunction(()=>Object.keys(window.mapLabels).every(n=>['Earth','Moon'].includes(n)));
+  await page.evaluate(()=>window.Orbitarium.setSatelliteVisibility({maxLabels:100,minLabelSignal:0,labelSort:'updated'}));
+  await toggleReferences();
+  const reference=key=>page.locator('#references input[value="'+key+'"]');
+  await reference('geo').check();
+  await page.waitForFunction(()=>window.mapLines===1);
+  for (const [index,key] of ['moon','iss','css'].entries()) {
+    await reference(key).check();
+    await page.waitForFunction(expected=>window.mapLines===expected,3+index*2);
+  }
+  for (const key of ['css','iss','moon','geo']) await reference(key).uncheck();
+  await page.waitForFunction(()=>window.mapLines===0);
+  await toggleReferences();
+  for (const name of ['Moon','Earth']) {
+    await page.mouse.move(400,200);
+    await page.mouse.wheel(0,11000);
+    await page.waitForFunction(()=>window.mapLabels.Earth && window.mapLabels.Moon);
+    await page.mouse.click(...await page.evaluate(n=>window.mapLabels[n],name));
+    await page.waitForFunction(n=>document.querySelector('#map').getAttribute('aria-label')==='Orbit map · '+n && !window.mapLabels[n],name);
+    if (name==='Moon') {
+      await toggleReferences();
+      await reference('moon').check();
+      await page.waitForFunction(()=>window.mapLines===2);
+      assert.equal(await page.evaluate(()=>window.mapLabels.Moon),undefined);
+      await reference('moon').uncheck();
+      await toggleReferences();
+    }
+  }
+  async function drop(buffer) {
+    await page.evaluate(base64=>{
+      const dt=new DataTransfer(); dt.items.add(new File([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],'edition.zip'));
+      dispatchEvent(new DragEvent('drop',{dataTransfer:dt,cancelable:true}));
+    },buffer.toString('base64'));
+  }
+  await page.clock.setSystemTime(new Date(t));
+  await page.goto('http://127.0.0.1:'+server.address().port+'/fixture/index.html'); await ready();
+  if (await targetsPanel.getAttribute('aria-expanded') === 'true') await targetsPanel.click();
+  await page.waitForFunction(()=>window.mapLabels['probe-request'] && window.mapLabels['probe-horizons'] && window.mapCenters['near-limb-test']);
+  for (const [key,norad] of [['iss','25544'],['css','48274']]) {
+    assert.equal(await reference(key).isDisabled(),!rows.some(row=>String(row.norad)===norad));
+  }
+  async function globePixels(hide) {
+    const tick = await page.evaluate(value => {
+      window.omitMarkers=value;
+      document.querySelector('#map').dispatchEvent(new PointerEvent('pointerleave'));
+      return window.mapPoints;
+    },hide);
+    await page.waitForFunction(n=>window.mapPoints>n,tick);
+    return (await page.locator('#map').screenshot({style:'#labels { visibility:hidden }'})).toString('base64');
+  }
+  const background = await globePixels(true), foreground = await globePixels(false);
+  const rearX = 550 + (380/Math.tan(Math.PI/9))*.22/(4.6+1.05);
+  const deltas = await page.evaluate(async ([a,b,rearX])=>{
+    const front=window.mapCenters['near-limb-test'];
+    async function pixels(base64) {
+      const image = await createImageBitmap(new Blob([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],{type:'image/png'}));
+      const canvas = document.createElement('canvas'); canvas.width=image.width; canvas.height=image.height;
+      const ctx=canvas.getContext('2d'); ctx.drawImage(image,0,0); return ctx.getImageData(0,0,canvas.width,canvas.height).data;
+    }
+    const [off,on]=await Promise.all([pixels(a),pixels(b)]);
+    return [front,{x:rearX,y:380}].map(p=>{
+      const x=Math.round(p.x), y=Math.round(p.y);
+      let max=0;
+      for(let j=y-2;j<=y+2;j++) for(let i=x-2;i<=x+2;i++) for(let k=0;k<3;k++) {
+        const idx=(j*1100+i)*4+k; max=Math.max(max,Math.abs(off[idx]-on[idx]));
+      }
+      return max;
+    });
+  },[background,foreground,rearX]);
+  assert.ok(deltas[0]>12 && deltas[1]<4,'front marker visible and rear marker occluded in rendered pixels: '+deltas);
+  assert.equal(await page.evaluate(()=>window.mapLabels['far-limb-test']),undefined);
+  assert.deepEqual(await page.locator('select[name="mode"] option').evaluateAll(opts=>opts.map(o=>o.value)),['physical','marker']);
+  assert.equal(await page.evaluate(()=>window.Orbitarium.setSatelliteVisibility({haloBrightness:2}).haloBrightness),2);
+  await page.evaluate(()=>window.Orbitarium.setSatelliteVisibility({showTleLabels:false}));
+  await page.waitForFunction(()=>Object.keys(window.mapLabels).every(n=>n.startsWith('probe-') || n.endsWith('-limb-test')));
+  await page.evaluate(()=>window.Orbitarium.setSatelliteVisibility({showTleLabels:true}));
+  await page.waitForFunction(()=>window.mapLabels['probe-sscweb']);
+  async function point(name) {
+    const [x,y] = await page.evaluate(n=>window.mapLabels[n],name); await page.mouse.move(x,y);
+  }
+  for (const name of ['probe-catalog','probe-horizons','probe-sscweb','probe-request']) {
+    await point(name); await page.waitForFunction(()=>window.mapLines===2);
+    await page.mouse.down(); await page.mouse.up();
+    assert.equal(await page.locator('#map').getAttribute('aria-label'),'Orbit map · '+name);
+    await page.mouse.move(0,0); await page.waitForFunction(()=>window.mapLines===2); await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>window.mapLines===0);
+  }
+  await point('probe-horizons'); await page.mouse.down(); await page.mouse.up();
+  await point('probe-sscweb'); await page.waitForFunction(()=>window.mapLines===4);
+  await page.mouse.move(0,0); await page.waitForFunction(()=>window.mapLines===2);
+  await page.keyboard.press('Escape'); await page.waitForFunction(()=>window.mapLines===0);
+  const sat = await page.evaluate(names=>Object.keys(window.mapLabels).find(n=>names.includes(n)),
+    rows.filter(r=>r.orbit.kind==='tle' && rows.filter(other=>other.name===r.name).length===1).map(r=>r.name));
+  assert.ok(sat); await point(sat); await page.waitForFunction(()=>window.mapLines===2);
+  const xy = await page.evaluate(n=>window.mapLabels[n],sat); await page.mouse.dblclick(...xy);
+  assert.equal(await page.locator('#map').getAttribute('aria-label'),'Orbit map · '+sat);
+  await page.waitForFunction(n=>{
+    const ring = window.mapCenters[n];
+    return ring && Math.hypot(ring.x-550,ring.y-380)<2;
+  },sat,{timeout:4000});
+  const rings = await page.evaluate(()=>({count:window.mapRings.length,labels:Object.keys(window.mapLabels).length,
+    selected:window.mapRings.find(r=>Math.hypot(r.x-550,r.y-380)<2 && r.r>=5)}));
+  assert.ok(rings.count>=rings.labels && rings.selected,'labels and focused satellite carry rings');
+  assert.equal(rings.selected.color,catalog.regimes.find(r=>r.key===rows.find(r=>r.name===sat).regime)?.color.toLowerCase() ?? catalog.regimes.find(r=>r.key==='OTHER').color.toLowerCase());
+
+  const button = name => page.getByRole('button',{name,exact:true});
+  assert.equal(await page.locator('[data-page="import"]').isVisible(),false);
+  let chooserOpened=false;
+  page.once('filechooser',()=>{chooserOpened=true;});
+  await drop(Buffer.from('not an orbit archive'));
+  await page.keyboard.press('o');
+  await page.evaluate(()=>new Promise(requestAnimationFrame));
+  assert.equal(chooserOpened,false);
+  assert.equal(await page.locator('#status').isHidden(),true);
+  assert.equal(await page.locator('#map').getAttribute('aria-label'),'Orbit map · '+sat);
+  await page.reload(); await ready();
+  if (await targetsPanel.getAttribute('aria-expanded') !== 'true') await targetsPanel.click();
+  const search = page.getByRole('searchbox',{name:'Search targets'});
+  await search.fill('probe-request');
+  const requestRow = page.locator('.orbit-target-button').filter({hasText:'probe-request'});
+  await requestRow.click();
+  assert.equal(await page.locator('[data-target-source]').textContent(),'MPC / NEOCP');
+  assert.match(await page.locator('[data-target-solution]').innerText(),/request.*Earth-centered ICRF samples/);
+  const slider = page.getByRole('slider',{name:'UTC time'});
+  await slider.fill(String(afterPackage/1000));
+  await page.waitForFunction(()=>document.querySelector('[data-target-coverage]').textContent.includes('Nearest sample'));
+  assert.ok((await page.locator('[data-target-coverage]').textContent()).includes(new Date(t+3600000).toISOString().slice(0, 19).replace('T',' ')));
+  assert.equal(await page.locator('[data-focus-target]').isDisabled(),true);
+  assert.equal(await page.evaluate(()=>window.mapLabels['probe-request']),undefined);
+  await slider.fill(String(t/1000));
+  await page.waitForFunction(()=>window.mapLines===2);
+  await button('MPC / NEOCP group color').click();
+  await button('Teal').click();
+  await page.waitForFunction(()=>window.mapCenters['probe-request']?.color==='#62b7b4');
+  await button('probe-request color').click();
+  await button('Amber').click();
+  await page.waitForFunction(()=>window.mapCenters['probe-request']?.color==='#e8be79');
+  await page.locator('[data-group-mode]').selectOption('orbit');
+  assert.equal(await page.locator('[data-target-color-mode]').textContent(),'Custom color');
+  await button('Hide probe-request').click();
+  await page.waitForFunction(()=>!window.mapLabels['probe-request'] && window.mapLines===0);
+  await button('Show probe-request').click();
+  await page.waitForFunction(()=>window.mapCenters['probe-request']?.color==='#e8be79' && window.mapLines===2);
+  await button('Use group color').click();
+  await page.waitForFunction(()=>window.mapCenters['probe-request']?.color!=='#e8be79');
+  await button('Close Inspector').click();
+  await button('Close Targets').click();
+  const ring=await slider.boundingBox(), center=ring.x+ring.width/2;
+  const prior=await slider.inputValue(), monthX=await page.evaluate(()=>window.novemberX);
+  await page.mouse.move(center,ring.y+ring.height-19);
+  await page.mouse.down(); await page.mouse.move(center-16,ring.y+ring.height-19,{steps:4}); await page.mouse.up();
+  assert.ok(Number(await slider.inputValue())>Number(prior));
+  assert.notEqual(await page.evaluate(()=>window.novemberX),monthX);
+  assert.ok(Math.abs(ring.x+await page.evaluate(()=>window.playheadX)-await page.evaluate(()=>innerWidth/2))<1);
+  const clock = page.locator('[data-clock]');
+  await slider.fill(String(t/1000));
+  await page.waitForFunction(epoch=>Date.parse(document.querySelector('[data-clock]').dateTime)===epoch,t);
+  await button('Play in reverse').click();
+  await page.waitForFunction(epoch=>Date.parse(document.querySelector('[data-clock]').dateTime)<epoch-100,t);
+  await button('Play forward').click();
+  await page.waitForFunction(epoch=>Date.parse(document.querySelector('[data-clock]').dateTime)>epoch+100,t);
+  await button('Pause').click();
+  for (const name of ['Play in reverse','Play forward']) {
+    const cycle=await button(name).evaluate(button=>Array.from({length:7},()=>{
+      button.click();
+      return Number(document.querySelector('[data-rate]').value);
+    }));
+    assert.deepEqual(cycle,[2,4,8,16,32,64,2]);
+  }
+  await button('Play in reverse').dblclick();
+  const resetTime=afterPackage+180000;
+  await page.clock.setSystemTime(new Date(resetTime));
+  await button('Return to now and play').click();
+  assert.equal(await page.locator('[data-rate]').inputValue(),'1');
+  assert.equal(await button('Play forward').getAttribute('aria-pressed'),'true');
+  await page.waitForFunction(epoch=>{
+    const shown=Date.parse(document.querySelector('[data-clock]').dateTime);
+    return shown>epoch+100 && shown<epoch+10000;
+  },resetTime);
+  await button('Pause').click();
+  await slider.fill(String(t/1000));
+  await page.clock.setSystemTime(new Date(t));
+  const frame = page.locator('summary[aria-label^="Reference frame,"]');
+  await frame.click();
+  await button('Earth–Moon rotating').click();
+  assert.equal(await page.locator('[data-frame-label]').textContent(),'Earth–Moon rotating');
+  await page.waitForFunction(()=>Object.keys(window.mapLabels).length>0);
+  await frame.click();
+  await button('Earth inertial').click();
+
+  await page.reload(); await ready();
+  await search.fill('probe-request');
+  const perTarget=page.locator('[data-target-trail="probe-request"]');
+  await perTarget.click();
+  assert.equal(await perTarget.getAttribute('aria-pressed'),'true');
+  await page.waitForFunction(()=>window.mapLines>0 && window.mapBatches===0);
+  await search.fill('');
+  await page.locator('[data-group-mode]').selectOption('source');
+  const tleGroup=button('Orbit · TLE catalogs');
+  await tleGroup.click();
+  await page.waitForFunction(()=>window.mapBatches===4);
+  assert.equal(await tleGroup.getAttribute('aria-pressed'),'true');
+  await page.reload(); await ready();
+  await search.fill('probe-request');
+  assert.equal(await perTarget.getAttribute('aria-pressed'),'true');
+  await search.fill('');
+  assert.equal(await tleGroup.getAttribute('aria-pressed'),'true');
+  const firstTle=rows.find(row=>row.orbit.kind==='tle');
+  await search.fill(String(firstTle.norad));
+  const tleTrail=page.locator('[data-target-trail="'+firstTle.id+'"]');
+  assert.equal(await tleTrail.getAttribute('aria-pressed'),'true');
+  await tleTrail.click();
+  assert.equal(await tleGroup.getAttribute('aria-pressed'),'mixed');
+  await tleTrail.click();
+  assert.equal(await tleGroup.getAttribute('aria-pressed'),'true');
+  await search.fill('');
+  await tleGroup.click();
+  await search.fill('probe-request'); await perTarget.click();
+  await page.waitForFunction(()=>window.mapBatches===0);
+  await button('Close Targets').click();
+  // A saved "off" only unpins a trail. Hover still previews it in Physical mode.
+  await page.evaluate(()=>window.Orbitarium.setSatelliteVisibility({mode:'physical'}));
+  await page.waitForFunction(()=>window.mapLines===0 && window.mapLabels['probe-request']);
+  await point('probe-request');
+  await page.waitForFunction(()=>document.querySelector('#map').style.cursor==='pointer');
+  await page.waitForFunction(()=>window.mapLines===2,null,{timeout:5000});
+  await page.mouse.move(0,0);
+  await page.waitForFunction(()=>window.mapLines===0);
+
+  await settingsPanel.click();
+  await page.getByRole('button',{name:'Satellites',exact:true}).click();
+  await page.getByLabel('Display mode').selectOption('physical');
+  assert.equal(await page.locator('[name="brightness"]').count(),0);
+  assert.ok(await page.locator('[name="haloBrightness"]').isVisible());
+  const haloSlider=page.locator('[name="haloSize"]');
+  await page.locator('[name="bodyScale"]').fill('100');
+  await page.locator('[name="haloBrightness"]').fill('64');
+  await haloSlider.fill('128');
+  const expanded=await page.evaluate(()=>window.Orbitarium.getSatelliteVisibility());
+  assert.deepEqual([expanded.bodyScale,expanded.haloBrightness,expanded.haloSize],[100,64,128]);
+  await page.locator('[name="bodyScale"]').fill('2.5');
+  await haloSlider.fill('6.25');
+  assert.equal(await page.evaluate(()=>window.Orbitarium.getSatelliteVisibility().haloSize),6.25);
+  assert.ok(await page.locator('[name="markerSizePx"]').isHidden());
+  await button('Layers').click();
+  await page.locator('input[name="borders"]').check();
+  await page.waitForFunction(()=>window.mapBatches===1);
+  await page.locator('input[name="placeNames"]').check();
+  const placeNames=JSON.parse(await readFile(path.join(root,'web/assets/earth-geography.json'),'utf8'));
+  await page.waitForFunction(names=>names.some(name=>name in window.mapLabels),
+    [...placeNames.countries,...placeNames.places].map(row=>row[2]));
+  await page.locator('input[name="constellations"]').check();
+  await page.waitForFunction(()=>window.mapBatches===2);
+  await page.reload(); await ready();
+  assert.deepEqual(await page.evaluate(()=>window.Orbitarium.getMapLayers()),{borders:true,placeNames:true,constellations:true});
+  assert.equal(await page.evaluate(()=>window.Orbitarium.getSatelliteVisibility().haloBrightness),64);
+  assert.equal(await page.evaluate(()=>window.Orbitarium.getSatelliteVisibility().bodyScale),2.5);
+  assert.equal(await page.evaluate(()=>window.Orbitarium.getSatelliteVisibility().haloSize),6.25);
+  assert.equal(await page.evaluate(()=>window.Orbitarium.getSatelliteVisibility().mode),'physical');
+  assert.match(await page.locator('[data-provenance]').textContent(),/Static package/);
+
+  await button('Observe').click();
+  await button('Pick on Earth').click();
+  await page.mouse.click(550,400);
+  await page.waitForFunction(()=>document.querySelector('[data-site]').textContent.includes('WGS84'));
+  assert.match(await page.locator('[data-angles]').textContent(),/Select a satellite/);
+  const site=await page.locator('[data-site]').textContent();
+  await page.reload(); await ready();
+  await button('Observe').click();
+  assert.equal(await page.locator('[data-site]').textContent(),site);
+  await targetsPanel.click(); await search.fill('probe-request'); await requestRow.click();
+  await button('Observe').click();
+  await page.waitForFunction(()=>document.querySelector('[data-angles]').textContent.includes('Az '));
+  await page.locator('[data-next]').click();
+  await page.waitForFunction(()=>/Peak|No geometric pass|No trajectory coverage/.test(document.querySelector('[data-pass]').textContent));
+  await page.locator('.observer-calc summary').click();
+  await page.locator('[data-diameter]').fill('3');
+  assert.match(await page.locator('[data-mag]').textContent(),/Estimated V · .*\d/);
+  await page.locator('[data-use-geometry]').click();
+  assert.ok(Number(await page.locator('[data-range]').inputValue())>0);
+
+  assert.deepEqual(await page.evaluate(()=>indexedDB.databases()),[],'static edition never creates an orbit database');
+  assert.ok(requests.filter(u=>/^https?:/.test(u)).every(u=>new URL(u).origin==='http://127.0.0.1:'+server.address().port &&
+    new URL(u).pathname.endsWith('/index.html')),'static origin never requests an API, archive or external data');
+  await page.goto('http://127.0.0.1:'+server.address().port+'/broken/index.html');
+  await page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('probe.json'));
+  assert.equal(await page.locator('#status').isVisible(),true,'a corrupt embedded member produces a load error');
+  await page.setViewportSize({width:390,height:844}); await page.goto(pathToFileURL(path.join(root,'dist/index.html')).href); await ready();
+  assert.equal(await page.locator('#map').evaluate(el=>el.clientWidth),390); assert.equal(await page.evaluate(()=>window.mapLines),0);
+  const shaderTest = await build({entryPoints:[path.join(root,'tests/support/depth-scene.js')],bundle:true,write:false,
+    format:'iife',globalName:'sceneTest',alias:{three:path.join(root,'web/vendor/three/three.module.min.js')}});
+  await page.addScriptTag({content:shaderTest.outputFiles[0].text});
+  const priorities=await page.evaluate(()=>window.sceneTest.probeLabelPriority());
+  assert.deepEqual(priorities,['dark','famous','a-old','far','a'].map(id=>[[id],[id]]));
+  assert.deepEqual(await page.evaluate(()=>window.sceneTest.probeSparseLabels()),[40,60,12,0]);
+  assert.deepEqual(await page.evaluate(()=>window.sceneTest.probeLabelPriority(true)),[['near'],['famous'],['newer'],[],[],['near']]);
+  assert.deepEqual(await page.evaluate(()=>window.sceneTest.probeReferenceLabels()),
+    {visible:['CSS','ISS','Moon'],hiddenMoon:['CSS','ISS'],off:[],separate:true});
+  const [west,seam,east,ra6h,north,south]=await page.evaluate(()=>window.sceneTest.probeCelestialSky());
+  assert.ok([west,seam,east].every(rgb=>rgb.every(v=>v>100)), 'a star straddling RA 12h stays continuous: '+[west,seam,east]);
+  assert.ok(ra6h[1]>80 && !ra6h[0] && !ra6h[2], 'right ascension increases westward on the atlas');
+  assert.ok(north[0]>70 && !north[2] && south[2]>60 && !south[0], 'celestial pole sampling: '+[north,south]);
+  const light=await page.evaluate(()=>window.sceneTest.probeCatalogStars());
+  assert.deepEqual(light.translated,light.bright,'catalog directions have no translational parallax');
+  assert.ok(light.bright.rgb[0]>light.bright.rgb[2] && light.faint.rgb[2]>light.faint.rgb[0]);
+  assert.ok(light.bright.rgb[1]>light.faint.rgb[1] && light.larger.lit>light.bright.lit);
+  assert.ok(light.dimmer.rgb[1]<light.bright.rgb[1] && light.off.lit===0 && light.background.lit>0);
+  assert.deepEqual(await page.evaluate(()=>window.Orbitarium.setSkyAppearance({starSize:0.8})),
+    {starSize:0.8,starBrightness:1,milkyWayBrightness:1});
+  const disk=await page.evaluate(()=>window.sceneTest.probeSolarDisk());
+  assert.ok(disk.diameter>=33 && disk.diameter<=35 && disk.center>disk.limb && disk.limb>0 && disk.eclipsed===0,
+    'solar angular diameter, limb darkening and geometric occultation: '+JSON.stringify(disk));
+  const [openSun,grazing,behindEarth,behindMoon,firstLight,beforeRise]=disk.optics;
+  assert.ok(openSun.halo[0]>20 && grazing.halo[0]>0 && grazing.halo[0]<openSun.halo[0] &&
+    grazing.core[0]>grazing.core[2]+20 && grazing.halo[0]>grazing.halo[2],
+    'solar disk and off-disk glare respond to limb extinction: '+JSON.stringify(disk.optics));
+  assert.ok([behindEarth,behindMoon].every(probe=>probe.direct.every(value=>value===0) && probe.halo[0]<=3),
+    'eclipses remove optical glare and leave only the local sky');
+  const {depth,rims,surfaceLight,compact,picked,zoomed,illumination,markerChecks,gainChecks,unresolvedPower,phases,sizing,profiles,farMarker,haloChecks,shadowHalo,markerHalo} = await page.evaluate(()=>window.sceneTest.probeDepth());
+  for (let i=1;i<haloChecks.length;i++) {
+    const prev=haloChecks[i-1],cur=haloChecks[i];
+    assert.ok(cur.total>prev.total && cur.diameter>prev.diameter && Math.abs(cur.core-haloChecks[0].core)<=1,
+      'halo control increases the illuminated area and total light while preserving the resolved core: '+JSON.stringify(haloChecks));
+  }
+  assert.ok(haloChecks[0].count===0 && haloChecks[1].count>0 && shadowHalo.total===0 && markerHalo.count===0,
+    'zero radius, eclipsed body and marker mode do not emit halos');
+  for (const p of profiles) {
+    const expected=256/Math.tan(19*Math.PI/180)*.05/p.rangeKm;
+    assert.ok(Math.abs(expected-p.diameter)<3 && p.core>20,'angular diameter of a resolved 50 m body: '+JSON.stringify(p));
+  }
+  assert.ok(Math.max(...profiles.map(p=>p.core))-Math.min(...profiles.map(p=>p.core))<=5,
+    'resolved surface radiance stays constant as range changes: '+JSON.stringify(profiles));
+  const litPixels=phases.flat();
+  assert.ok(Math.min(...litPixels)>20 && Math.max(...litPixels)-Math.min(...litPixels)<=1,
+    'fully sunlit sphere has the same brightness at front, side and back phases: '+JSON.stringify(phases));
+  assert.ok(sizing.every((p,i)=>Math.abs(p.diameter-sizing[1].diameter*[.5,1,2][i])<3 &&
+    Math.abs(p.core-sizing[1].core)<=1),'body scale changes diameter at constant surface brightness: '+JSON.stringify(sizing));
+  assert.ok(unresolvedPower[1]>0 && Math.abs(unresolvedPower[0]/unresolvedPower[1]-4)<.45,
+    'doubling unresolved range quarters collected flux: '+unresolvedPower);
+  const surfaces=await page.evaluate(()=>window.sceneTest.probeNightSurface());
+  assert.ok(surfaces.snow.displayed>surfaces.sea.displayed+4 && Math.abs(surfaces.snow.mask-surfaces.sea.mask)<2 &&
+    surfaces.day.mask>20 && surfaces.city.mask>20,'night ice, sea, direct sunlight and city emission: '+JSON.stringify(surfaces));
+  assert.ok(firstLight.halo[0]>beforeRise.halo[0]+3 && firstLight.halo[0]<grazing.halo[0],
+    'off-disk glare starts at the first exposed crescent: '+JSON.stringify(disk.optics));
+  const composite=await page.evaluate(()=>window.sceneTest.probeSatelliteComposite());
+  const {dark:sky,oceanDay,glare}=composite;
+  const linear=byte=>{
+    const s=byte/255;
+    return s<=.04045 ? s/12.92 : ((s+.055)/1.055)**2.4;
+  };
+  for (const sample of [oceanDay,glare]) {
+    const point=linear(sample.point)-linear(sample.background[0]);
+    assert.ok(Math.abs(point-linear(sky.point))<.006,
+      'subpixel body radiance is independent of backing scenery: '+JSON.stringify(composite));
+    assert.ok(Math.abs(sample.sphere-sky.sphere)<=1,'stable resolved surface: '+JSON.stringify(composite));
+    assert.ok(Math.abs(linear(sample.wing)-linear(sample.background[1])-linear(sky.wing))<.006 &&
+      Math.abs(linear(sample.combined)-linear(sample.point)-linear(sky.combined)+linear(sky.point))<.008,
+      'satellite halo adds equal linear light across backgrounds: '+JSON.stringify(composite));
+  }
+  assert.ok(sky.tail[1]>3 && sky.tail.at(-1)<=1 &&
+    sky.tail.every((v,i)=>v<=(i ? sky.tail[i-1] : sky.wing)),
+    'extended halo wing fades to the sky beyond the former cutoff: '+JSON.stringify(sky.tail));
+  assert.ok(sky.wing>15 && sky.combined>sky.point+20,'halo contributes to core and wings');
+  assert.equal(gainChecks[0].count,0);
+  assert.equal(gainChecks[0].total,haloChecks[0].total);
+  assert.ok(gainChecks.every((sample,i)=>Math.abs(sample.core-haloChecks[0].core)<=1 &&
+    (!i || sample.total>gainChecks[i-1].total)),'halo gain preserves body brightness: '+JSON.stringify(gainChecks));
+  assert.ok(illumination[0]===0 && illumination[1]>0 && illumination[2]>illumination[1],
+    'physical reflection disappears in umbra and recovers through penumbra: '+illumination);
+  assert.ok(markerChecks[0]>0 && markerChecks.every(v=>v===markerChecks[0]),'markers remain stable across lighting and exposure: '+markerChecks);
+  assert.ok(farMarker>5,'unresolved catalog object retains an observable marker: '+farMarker);
+  assert.deepEqual(compact,[0,1,2]);
+  assert.equal(picked,'1');
+  assert.deepEqual(zoomed,[0,1]);
+  assert.deepEqual(depth.map(p=>p.order),[['points','earth'],['earth','points']]);
+  for (const {delta} of depth) assert.ok(delta[0]>20 && delta[1]===0,'depth in both draw orders: '+delta);
+  const blue = ([r,g,b])=>b>g && g>r && b>4, green = ([r,g,b])=>g>r && g>b && g>2;
+  assert.ok(blue(rims[0]) && green(rims[1]) && green(rims[2]) && blue(rims[3]),'day haze and airglow follow the Sun: '+JSON.stringify(rims));
+  assert.ok(surfaceLight[0]>surfaceLight[1]+10,'surface illumination follows the Sun: '+surfaceLight);
+  console.log('Shared depth in both draw orders; day/night illumination, sunlit haze and dark-limb airglow verified.');
+  assert.deepEqual(errors,[]);
+  console.log('Map passed: read-only static HTTP and offline file, settings persistence, orbit batches, Earth/sky layers, ground observations, playback and selection.');
+} finally { await browser?.close(); server.close(); }

@@ -1,0 +1,19 @@
+work/
+build/
+dist/*
+!dist/orbitarium.zip
+!dist/data/
+!dist/keeptrack-catalog.js
+backups/
+*.lnk
+data/orbits.sqlite3*
+data/catalog/
+data/exports/
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
+
+# local deploy target credentials (never commit)
+local-server
+ops/server/local.env

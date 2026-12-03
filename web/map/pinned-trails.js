@@ -1,0 +1,91 @@
+import * as THREE from 'three';
+import { orbitCoverage } from '../orbits/catalog.js';
+
+// Build large selections in batches. The display thread yields between sample
+// blocks; all positions still come from the same propagator as individual trails.
+const batchSize = 32;
+export class PinnedTrails {
+  constructor(scene) {
+    this.scene=scene;
+    this.targets=[];
+    this.meshes=[];
+    this.color=new THREE.Color();
+    this.clock={value:0};
+    this.focalPixels={value:1};
+    this.material=new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:0.62,depthWrite:false});
+    this.material.onBeforeCompile = shader=>{
+      shader.uniforms.playhead=this.clock;
+      shader.uniforms.focalPixels=this.focalPixels;
+      shader.vertexShader='uniform float focalPixels; attribute vec2 visibleTimes; attribute float sampleTime, pathDistance; varying vec2 vBounds; varying float vSample, vDistance, vPixel;\n'+
+        shader.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\nvBounds=visibleTimes; vSample=sampleTime; vDistance=pathDistance; vPixel=gl_Position.w/focalPixels;');
+      shader.fragmentShader='uniform float playhead; varying vec2 vBounds; varying float vSample, vDistance, vPixel;\n'+
+        shader.fragmentShader.replace('#include <clipping_planes_fragment>',
+          '#include <clipping_planes_fragment>\nfloat pixel=max(vPixel,1e-9);\n'+
+          'if(playhead<vBounds.x || playhead>vBounds.y || (vSample>playhead && mod(vDistance,10.0*pixel)>6.0*pixel)) discard;');
+    };
+  }
+  set(targets) { this.targets=targets; this.reset(); }
+  reset() {
+    for (const mesh of this.meshes) if (mesh) { this.scene.remove(mesh); mesh.geometry.dispose(); }
+    this.meshes=[]; this.job=null; this.batch=0; this.epoch=null;
+  }
+  *build(catalog,time,index) {
+    const points=[], colors=[], bounds=[], samples=[], distances=[];
+    for (const target of this.targets.slice(index*batchSize,(index+1)*batchSize)) {
+      if (target.hidden) continue;
+      const coverage=orbitCoverage(target,time);
+      if (coverage.kind==='none' || !catalog.stateAt(target,time,catalog.state)) continue;
+      const runs=yield* catalog.trailSteps(target,time,0,{batch:true});
+      const arc=coverage.segment;
+      const r=this.color.set(target.color);
+      for (const run of runs) {
+        let distance=0;
+        for (let i=1;i<run.times.length;i++) {
+          const j=3*i, p=run.points;
+          const nextDistance=distance+Math.hypot(p[j]-p[j-3],p[j+1]-p[j-2],p[j+2]-p[j-1]);
+          distances.push(distance,nextDistance);
+          distance=nextDistance;
+          for (const v of [i-1,i]) {
+            const t=(run.times[v]-this.epoch)/1000;
+            points.push(run.points[3*v],run.points[3*v+1],run.points[3*v+2]);
+            colors.push(r.r,r.g,r.b);
+            samples.push(t);
+            bounds.push(Math.max(t-target.span.future,arc ? (arc.t0_ms-this.epoch)/1000 : -1e15),
+              Math.min(t+target.span.past,arc ? (arc.t1_ms-this.epoch)/1000 : 1e15));
+          }
+        }
+      }
+      yield;
+    }
+    if (!points.length) return null;
+    const geometry=new THREE.BufferGeometry();
+    geometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
+    geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+    geometry.setAttribute('sampleTime',new THREE.Float32BufferAttribute(samples,1));
+    geometry.setAttribute('pathDistance',new THREE.Float32BufferAttribute(distances,1));
+    geometry.setAttribute('visibleTimes',new THREE.Float32BufferAttribute(bounds,2));
+    return new THREE.LineSegments(geometry,this.material);
+  }
+  update(catalog,time,focalPixels) {
+    if (!this.targets.length) return false;
+    this.focalPixels.value=focalPixels;
+    if (this.epoch===null) { this.epoch=time; this.cycleTime=time; }
+    this.clock.value=(time-this.epoch)/1000;
+    const count=Math.ceil(this.targets.length/batchSize);
+    if (this.batch>=count) {
+      if (Math.abs(time-this.cycleTime)<30000) return false;
+      this.batch=0; this.cycleTime=time;
+    }
+    const deadline=performance.now()+2;
+    while (this.batch<count && performance.now()<deadline) {
+      this.job ??= this.build(catalog,time,this.batch);
+      const {done,value}=this.job.next();
+      if (!done) continue;
+      const old=this.meshes[this.batch];
+      if (old) { this.scene.remove(old); old.geometry.dispose(); }
+      if (value) this.scene.add(value);
+      this.meshes[this.batch++]=value; this.job=null;
+    }
+    return this.batch<count;
+  }
+}

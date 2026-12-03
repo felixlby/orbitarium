@@ -1,0 +1,11 @@
+[data-observer-panel] { padding:12px; display:grid; gap:9px; }
+[data-observer-panel] p,[data-observer-panel] small { margin:0; line-height:1.5; color:#b8c3ce; }
+[data-observer-panel] p:empty { display:none; }
+[data-observer-panel] h3 { margin:7px 0 0; font-size:15px; }
+.observer-site { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+[data-observer-panel] label { display:grid; gap:3px; font-size:12px; }
+[data-observer-panel] input { min-width:0; width:100%; box-sizing:border-box; color:inherit; background:#0b1219; border:1px solid #46515c; padding:5px; }
+.observer-calc { border-top:1px solid #34414c; padding-top:9px; }
+.observer-calc summary { cursor:pointer; }
+.observer-calc[open] > *+* { margin-top:8px; }
+.observer-calc label { grid-template-columns: 1fr 85px; align-items:center; }

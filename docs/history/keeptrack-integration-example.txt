@@ -1,0 +1,48 @@
+// 历史集成草稿。当前启动和导入步骤见 QUICKSTART.md。
+// 在 app.js 顶部添加 LEO 模块导入
+// 在现有导入后添加：
+
+import { LEOPanel } from './leo/leo-panel.js';
+import './leo/leo-panel.css';
+
+// 在 app.js 中初始化部分添加（在 scene 创建之后）：
+
+// 初始化 LEO 卫星面板
+const leoPanel = new LEOPanel(document.getElementById('controls') || document.body);
+let leoPoints = null;
+
+// LEO 面板回调
+leoPanel.onToggle = (enabled) => {
+  if (leoPoints) {
+    leoPoints.visible = enabled;
+    dirty = true;
+  }
+};
+
+leoPanel.onLoad = (leoSats) => {
+  // 移除旧的卫星点云
+  if (leoPoints) {
+    scene.remove(leoPoints);
+    leoPoints = null;
+  }
+  
+  // 添加新的卫星点云
+  leoPoints = leoPanel.getPoints();
+  if (leoPoints) {
+    scene.add(leoPoints);
+    dirty = true;
+  }
+};
+
+// 在动画循环的 evaluate 调用后添加 LEO 更新：
+
+function ticks() {
+  // ... 现有代码 ...
+  
+  // 更新 LEO 卫星位置
+  if (leoPanel.enabled && leoPoints) {
+    leoPanel.update(clock.t);
+  }
+  
+  // ... 现有代码继续 ...
+}

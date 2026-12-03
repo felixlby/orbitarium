@@ -1,0 +1,6 @@
+{
+  "visibility": {"mode":"physical","showTleLabels":true,"markerSizePx":2,"bodyScale":1,"haloSize":4,"haloBrightness":1,"maxLabels":"auto","minLabelSignal":0,"labelSort":"notability"},
+  "sky": {"starSize":1,"starBrightness":1,"milkyWayBrightness":1},
+  "layers": {"borders":false,"placeNames":false,"constellations":false},
+  "references": []
+}
