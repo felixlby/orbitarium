@@ -13,9 +13,9 @@ export function angularText(degrees, rightAscension = false) {
 }
 
 export const utc = t => new Date(t).toISOString().slice(0, 19).replace('T', ' ');
-export function dataProvenance(source,updated) {
+export function dataProvenance(source,updated,label='Updated') {
   const stamp=updated && Number.isFinite(Date.parse(updated)) ? utc(updated)+' UTC' : 'unknown';
-  return source+' · Updated '+stamp;
+  return source+' · '+label+' '+stamp;
 }
 export const iso = t => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
 export const hm = t => utc(t).slice(11, 16);

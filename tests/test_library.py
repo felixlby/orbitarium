@@ -131,7 +131,7 @@ class LibraryTests(unittest.TestCase):
             with urlopen(base+"/") as resp: html = resp.read()
             self.assertIn(b'window.ORBITARIUM_DESKTOP=true',html)
             self.assertIn(b'<script id="offline" type="application/octet-stream"></script>',html)
-            self.assertLess(len(html), (ROOT / "dist/index.html").stat().st_size-len(data))
+            self.assertNotIn(base64.b64encode(data), html)
         library.seed(self.folder/"no-publish",self.folder/"no-history")
         with serve() as base:
             with urlopen(base+"/api/library") as r: restored = json.load(r)

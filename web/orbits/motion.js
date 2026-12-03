@@ -11,7 +11,7 @@ export class OrbitMotion {
     this.workers = [];
     this.sequence = 0;
     const lines = [];
-    this.slots = catalog.targets.map(({sat})=>sat ? lines.push([sat.tle1,sat.tle2])-1 : -1);
+    this.slots = catalog.targets.map(({sat})=>sat ? lines.push(sat.tle1 ? [sat.tle1,sat.tle2] : {satrec:sat.satrec,earliestMs:sat.earliestMs})-1 : -1);
     this.lines = lines;
   }
   async prepare(time,onProgress) {

@@ -36,6 +36,24 @@ export function mergeTracks(previous, incoming) {
   return {...incoming, segments, t0_ms:segments[0].t0_ms, t1_ms:segments.at(-1).t1_ms};
 }
 
+export function validateContext(core,catalog,manifest) {
+  if (!core || !Array.isArray(catalog?.targets)) throw new Error('Missing orbit catalog or Earth–Moon context.');
+  if (core.meta?.frame !== manifest.frame || core.meta.units?.pos !== manifest.position || core.meta.units?.vel !== manifest.velocity ||
+    !Array.isArray(catalog.regimes) || catalog.regimes.some(r => !r?.key || !/^#[a-f0-9]{6}$/i.test(r.color)))
+    throw new Error('Invalid context or regime metadata.');
+  const start = Date.parse(core.meta.window.start_utc), stop = Date.parse(core.meta.window.stop_utc), now = Date.parse(core.meta.now_utc);
+  if (!(start < stop && start <= now && now <= stop && start === Date.parse(manifest.window.start_utc)
+    && stop === Date.parse(manifest.window.stop_utc))) throw new Error('Inconsistent package time window.');
+  for (const body of ['sun','moon']) {
+    const track = checkedTrack(core[body].track, body);
+    if (track.center !== 'earth' || track.t0_ms > start || track.t1_ms < stop ||
+        track.segments.some((s,i,a) => i && s.t0_ms > a[i-1].t1_ms + 1)) throw new Error('Incomplete ' + body + ' ephemeris.');
+  }
+  const q = core.earth.quat, rotations = decode(q.xyzw,'f64');
+  if (!Number.isInteger(q.n) || q.n < 2 || !(q.step_s > 0 && q.t0_ms <= start && q.t0_ms + (q.n-1)*q.step_s*1000 >= stop)
+    || rotations.length !== q.n*4 || !rotations.every(Number.isFinite)) throw new Error('Invalid Earth orientation.');
+}
+
 export async function readPackage(input) {
   if (input.byteLength > limit) throw new Error('Package exceeds the size limit.');
   let total = 0;
@@ -66,21 +84,7 @@ export async function readPackage(input) {
   }
   if (contents.size + 1 !== names.size) throw new Error('Unlisted file in package.');
   const core = contents.get('context.json'), catalog = contents.get('catalog.json');
-  if (!core || !Array.isArray(catalog?.targets)) throw new Error('Missing orbit catalog or Earth–Moon context.');
-  if (core.meta?.frame !== manifest.frame || core.meta.units?.pos !== manifest.position || core.meta.units?.vel !== manifest.velocity ||
-    !Array.isArray(catalog.regimes) || catalog.regimes.some(r => !r?.key || !/^#[a-f0-9]{6}$/i.test(r.color)))
-    throw new Error('Invalid context or regime metadata.');
-  const start = Date.parse(core.meta.window.start_utc), stop = Date.parse(core.meta.window.stop_utc), now = Date.parse(core.meta.now_utc);
-  if (!(start < stop && start <= now && now <= stop && start === Date.parse(manifest.window.start_utc)
-    && stop === Date.parse(manifest.window.stop_utc))) throw new Error('Inconsistent package time window.');
-  for (const body of ['sun','moon']) {
-    const track = checkedTrack(core[body].track, body);
-    if (track.center !== 'earth' || track.t0_ms > start || track.t1_ms < stop ||
-        track.segments.some((s,i,a) => i && s.t0_ms > a[i-1].t1_ms + 1)) throw new Error('Incomplete ' + body + ' ephemeris.');
-  }
-  const q = core.earth.quat, rotations = decode(q.xyzw,'f64');
-  if (!Number.isInteger(q.n) || q.n < 2 || !(q.step_s > 0 && q.t0_ms <= start && q.t0_ms + (q.n-1)*q.step_s*1000 >= stop)
-    || rotations.length !== q.n*4 || !rotations.every(Number.isFinite)) throw new Error('Invalid Earth orientation.');
+  validateContext(core,catalog,manifest);
   const ids = new Set();
   function orbit(ref, row) {
     const member = contents.get(ref.file);

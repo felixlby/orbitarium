@@ -12,7 +12,10 @@ import { decodeTrack } from '../web/loader.js';
 import { sampleTrack } from '../web/states.js';
 
 const root = fileURLToPath(new URL('../',import.meta.url));
-const html = await readFile(path.join(root,'dist/index.html')), archive = await readFile(path.join(root,'dist/orbitarium.zip'));
+// This suite covers the explicit single-file offline export. Hosted startup has its own browser checks.
+const {buildSite} = await import('../src/package/site.mjs');
+await buildSite({package:'dist/orbitarium.zip',offline:true,out:'build/offline-test/index.html'});
+const html = await readFile(path.join(root,'build/offline-test/index.html')), archive = await readFile(path.join(root,'dist/orbitarium.zip'));
 const raw = unzipSync(archive), json = name => JSON.parse(Buffer.from(raw[name]).toString());
 const core = json('context.json'), manifest = json('manifest.json'), catalog = json('catalog.json'), t = core.meta.now_ms || Date.parse(core.meta.now_utc);
 const s = new Float64Array(6); sampleTrack(decodeTrack(core.sun.track),t,s);
@@ -436,7 +439,7 @@ try {
   await page.goto('http://127.0.0.1:'+server.address().port+'/broken/index.html');
   await page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('probe.json'));
   assert.equal(await page.locator('#status').isVisible(),true,'a corrupt embedded member produces a load error');
-  await page.setViewportSize({width:390,height:844}); await page.goto(pathToFileURL(path.join(root,'dist/index.html')).href); await ready();
+  await page.setViewportSize({width:390,height:844}); await page.goto(pathToFileURL(path.join(root,'build/offline-test/index.html')).href); await ready();
   assert.equal(await page.locator('#map').evaluate(el=>el.clientWidth),390); assert.equal(await page.evaluate(()=>window.mapLines),0);
   const shaderTest = await build({entryPoints:[path.join(root,'tests/support/depth-scene.js')],bundle:true,write:false,
     format:'iife',globalName:'sceneTest',alias:{three:path.join(root,'web/vendor/three/three.module.min.js')}});

@@ -1,0 +1,3 @@
+dist/data/*.js -text
+dist/keeptrack-catalog.js -text
+*.zip binary

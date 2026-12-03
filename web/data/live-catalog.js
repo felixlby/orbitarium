@@ -1,0 +1,215 @@
+import {json2satrec} from 'satellite.js';
+import {unzipSync} from 'fflate';
+import {checkedTrack, mergeTracks, readPackage, validateContext} from './package.js';
+import {mergeRecord, parseTLEWithProgress, readTle} from '../orbits/tle-loader.js';
+
+const cislunar = 'https://exoplanet5.github.io/cislunar-eye/data/';
+const keeptrack = 'https://app.keeptrack.space/tle/tle.json';
+
+async function download(url, signal) {
+  const response = await fetch(url,{cache:'no-cache',signal});
+  if (!response.ok) throw new Error('HTTP '+response.status);
+  return response;
+}
+async function verify(bytes, hash) {
+  const actual = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+  if (Array.from(actual,b=>b.toString(16).padStart(2,'0')).join('') !== hash) throw new Error('Checksum mismatch');
+}
+function sidecar(text, key) {
+  const prefix = 'CLE.register("'+key+'",', source = text.trim();
+  if (!source.startsWith(prefix) || !source.endsWith(');')) throw new Error('Invalid '+key+' envelope');
+  const doc = JSON.parse(source.slice(prefix.length,-2));
+  if (doc.schema !== 'cle/'+(key.startsWith('targets-')?'targets':key)+'@1') throw new Error('Unknown '+key+' schema');
+  return doc;
+}
+async function liveSamples(mirror,asset) {
+  const signal = AbortSignal.timeout(120000);
+  const edition = await (await download(cislunar+'manifest.js',AbortSignal.timeout(18000))).arrayBuffer();
+  const manifest = sidecar(new TextDecoder().decode(edition),'manifest');
+  let copies;
+  if (mirror) {
+    try {
+      await verify(edition,mirror.manifestHash);
+      copies=unzipSync(new Uint8Array(await asset(mirror)));
+    } catch { /* A changed publication or unavailable mirror is read directly from its publisher. */ }
+  }
+  const entries = Object.entries(manifest.files), stamp = manifest.built_utc;
+  if (!Number.isFinite(Date.parse(stamp)) || entries.length > 48 || !entries.every(([name,f])=>
+    /^(core|catalog|targets-[a-z0-9-]+)\.js$/.test(name) && f.bytes > 0 && f.bytes <= 48000000))
+    throw new Error('Invalid Cislunar Eye manifest');
+  const docs = new Map(await Promise.all(entries.map(async ([name,info])=>{
+    const key = name.slice(0,-3);
+    let body = copies?.[name] || await (await download(cislunar+name,signal)).arrayBuffer();
+    try { await verify(body,info.sha256); }
+    catch {
+      body = await (await download(cislunar+name+'?v='+info.sha256,signal)).arrayBuffer();
+      await verify(body,info.sha256);
+    }
+    if (body.byteLength !== info.bytes) throw new Error('Incomplete '+key);
+    const doc = sidecar(new TextDecoder().decode(body),key);
+    if ((doc.meta || doc).built_utc !== stamp) throw new Error('Mixed catalog editions');
+    return [key,doc];
+  })));
+  const core = docs.get('core'), catalog = docs.get('catalog');
+  validateContext(core,catalog,{frame:'ICRF',position:'km',velocity:'km/s',window:core?.meta?.window});
+  if (catalog.chunks.length+2 !== docs.size || new Set(catalog.chunks).size !== catalog.chunks.length)
+    throw new Error('Incomplete trajectory edition');
+  const targets = new Map(catalog.targets.map(row=>[row.id,{id:row.id,name:row.label || row.name,norad:row.norad,
+    horizons_id:row.horizons_id,regime:row.regime,trail:row.trail,source:'catalog'}]));
+  if (targets.size !== catalog.targets.length) throw new Error('Duplicate target IDs');
+  for (const key of catalog.chunks) {
+    for (const [id,payload] of Object.entries(docs.get(key).targets)) {
+      if (targets.has(id) && payload.track) targets.get(id).track=checkedTrack(payload.track,id);
+    }
+  }
+  return {core,regimes:catalog.regimes,targets:[...targets.values()],manifest:{built:stamp}};
+}
+function readMeanElements(row) {
+  if (!row || !/^\d{1,9}$/.test(String(row.NORAD_CAT_ID)) ||
+      (row.REF_FRAME && row.REF_FRAME!=='TEME') || (row.TIME_SYSTEM && row.TIME_SYSTEM!=='UTC') ||
+      (row.CENTER_NAME && row.CENTER_NAME!=='EARTH') || (row.MEAN_ELEMENT_THEORY && row.MEAN_ELEMENT_THEORY!=='SGP4') ||
+      !['MEAN_MOTION','INCLINATION','RA_OF_ASC_NODE','ECCENTRICITY','ARG_OF_PERICENTER','MEAN_ANOMALY','BSTAR','MEAN_MOTION_DOT','MEAN_MOTION_DDOT']
+        .every(k=>row[k]!=null && row[k]!=='' && Number.isFinite(Number(row[k]))) ||
+      !(row.MEAN_MOTION>0 && row.ECCENTRICITY>=0 && row.ECCENTRICITY<1 && row.INCLINATION>=0 && row.INCLINATION<=180) ||
+      typeof row.EPOCH!=='string' || !Number.isFinite(Date.parse(row.EPOCH.replace(/Z?$/,'Z')))) return null;
+  const satrec=json2satrec(row);
+  if (satrec.error || !Number.isFinite(satrec.jdsatepoch+satrec.no)) return null;
+  const year=Number(/^(\d{4})-/.exec(row.OBJECT_ID)?.[1]);
+  const catalogId=String(Number(row.NORAD_CAT_ID));
+  return {satrec,catalogId,name:row.OBJECT_NAME || 'NORAD '+catalogId,periodMinutes:1440/row.MEAN_MOTION,
+    earliestMs:year>=1957 ? Date.UTC(year,0,1) : Date.UTC(1957,9,4)};
+}
+async function ommElements(rows) {
+  const sats=[];
+  if (!Array.isArray(rows)) throw new Error('Invalid OMM catalog');
+  for (let i=0;i<rows.length;i++) {
+    const sat=readMeanElements(rows[i]);
+    if (sat) {sat.origin=rows[i].provider; sats.push(sat);}
+    if (i%1024===1023) await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  if (!sats.length) throw new Error('Empty OMM catalog');
+  return sats;
+}
+async function liveElements(url) {
+  const response = await download(url,AbortSignal.timeout(60000));
+  return (await parseTLEWithProgress(await response.text(),()=>{})).satellites;
+}
+const epochMillis = sat => (sat.satrec.jdsatepoch-2440587.5)*86400000;
+function tleEpoch(lineEpoch) {
+  const yy=Number(lineEpoch.slice(0,2));
+  return Date.UTC(yy<57 ? 2000+yy : 1900+yy,0,1)+(Number(lineEpoch.slice(2))-1)*86400000;
+}
+
+export async function loadLiveCatalog(backup, {assetBase, progress=()=>{}}) {
+  const notes = [], failed = [], dates = [], used = new Set();
+  let assetSignal=AbortSignal.timeout(30000);
+  async function attempt(label, task) {
+    try { return await task(); }
+    catch (e) { failed.push(label); notes.push(label+' · '+e.message); return null; }
+  }
+  async function asset(ref) {
+    const body = await (await download(new URL(ref.file,assetBase),assetSignal)).arrayBuffer();
+    await verify(body,ref.sha256);
+    return body;
+  }
+  const json = async ref=>JSON.parse(new TextDecoder().decode(await asset(ref)));
+  progress('Checking Cislunar Eye, KeepTrack and CelesTrak…');
+  const metadata=download(new URL('catalog-meta.json',assetBase),AbortSignal.timeout(10000))
+    .then(r=>r.json()).catch(()=>null);
+  const mirrorFeed=attempt('Public OMM mirror',async()=>{
+    const meta=await metadata;
+    if (!/^[0-9a-f]{64}$/.test(meta?.sha256)) throw new Error('No mirror edition');
+    const r=await download(new URL('elements.bin?v='+meta.sha256,assetBase),AbortSignal.timeout(65000));
+    const bytes=await r.arrayBuffer();
+    await verify(bytes,meta.sha256);
+    const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return ommElements(await new Response(stream).json());
+  });
+  const activeFeed=attempt('CelesTrak',async()=>{
+    const directory=await download('https://celestrak.org/NORAD/elements/jsonDir.php',AbortSignal.timeout(10000))
+      .then(r=>r.json()).catch(()=>[]);
+    const stamp=directory[0]?.FILE_MTIME, meta=await metadata;
+    if (stamp && stamp===meta?.sources?.CelesTrak && await mirrorFeed) {
+      notes.push('CelesTrak · mirror verified against upstream directory · '+stamp);
+      return null;
+    }
+    const r=await download('https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=json',AbortSignal.timeout(45000));
+    return ommElements(await r.json());
+  });
+  const [online,keep,active,mirror,local,index] = await Promise.all([
+    attempt('Cislunar Eye',()=>liveSamples(backup.mirror,asset)), attempt('KeepTrack',()=>liveElements(keeptrack)),
+    activeFeed,mirrorFeed,
+    backup.supplement && attempt('Supplement',async()=>readPackage(await asset(backup.supplement))),
+    attempt('TLE backup index',()=>json(backup.tle)),
+  ]);
+  progress('Comparing orbit epochs and filling gaps…');
+  assetSignal=AbortSignal.timeout(30000);
+  const sources = [], rows = new Map((online?.targets || []).map(r=>[r.id,r]));
+  const newerBackup = online && Date.parse(backup.built)>Date.parse(online.manifest.built);
+  let baseline;
+  if (!online || newerBackup || backup.sampledIds.some(id=>!rows.get(id)?.track)) {
+    baseline = await attempt('Cislunar backup',async()=>readPackage(await asset(backup.cislunar)));
+    for (const r of baseline?.targets || []) {
+      const live = rows.get(r.id);
+      if (!live?.track || newerBackup && r.track) { r.dataOrigin='Packaged Cislunar Eye'; rows.set(r.id,r); if (r.track) used.add(r.id); }
+    }
+  }
+  if (online) { notes.push('Cislunar Eye · '+online.manifest.built); sources.push('Cislunar Eye'); dates.push(Date.parse(online.manifest.built)); }
+  for (const row of local?.targets || []) {
+    row.dataOrigin='Packaged supplement';
+    const current = rows.get(row.id);
+    if (current?.track && row.track) {
+      const localNewer = Date.parse(row.retrieved)>Date.parse(online?.manifest.built || backup.built);
+      const track = localNewer ? mergeTracks(current.track,row.track) : mergeTracks(row.track,current.track);
+      rows.set(row.id,{...(localNewer ? row : current),track});
+    } else if (!current?.track) rows.set(row.id,row);
+    used.add(row.id);
+    if (row.retrieved) dates.push(Date.parse(row.retrieved));
+  }
+  const records = new Map();
+  for (const [label,sats] of [['KeepTrack',keep],['Public OMM mirror',mirror],['CelesTrak',active]]) {
+    if (!sats) continue;
+    sources.push(label);
+    const latest=sats.reduce((t,sat)=>Math.max(t,epochMillis(sat)),-Infinity);
+    notes.push(label+' · '+sats.length+' records · latest epoch '+new Date(latest).toISOString());
+    for (const sat of sats) { sat.origin=sat.origin || label; mergeRecord(records,sat); }
+  }
+  const missing = (id,epoch) => {
+    const sat=records.get(id);
+    return !sat || tleEpoch(epoch)>epochMillis(sat)+0.1;
+  };
+  const pending = (index || []).filter(group=>group.epochs.some(([id,epoch])=>missing(id,epoch)));
+  // Bound concurrent downloads on a cold or disconnected upstream.
+  async function fill() {
+    while (pending.length) {
+      const ref = pending.pop();
+      await attempt('TLE backup '+ref.file.split('/').pop().split('-')[1],async()=>{
+        for (const [id,name,l1,l2] of await json(ref)) {
+          if (!missing(id,l1.slice(18,32))) continue;
+          const sat=readTle(l1,l2,name);
+          if (sat.catalogId!==id || sat.satrec.error) continue;
+          sat.origin='Packaged TLE'; mergeRecord(records,sat);
+        }
+      });
+    }
+  }
+  await Promise.all(Array.from({length:Math.min(4,pending.length)},fill));
+  const byNorad = new Map([...rows.values()].filter(r=>r.norad).map(r=>[String(r.norad),r]));
+  for (const [id,sat] of records) {
+    const row = byNorad.get(id) || {id:'leo-'+id,name:sat.name,norad:id,regime:'OTHER'};
+    if (row.track) row.alternate={sat};
+    else { row.source='keeptrack'; row.sat=sat; row.dataOrigin=sat.origin; }
+    if (sat.origin==='Packaged TLE') used.add(row.id);
+    dates.push(epochMillis(sat));
+    rows.set(row.id,row);
+  }
+  const context = (newerBackup && baseline) || online || baseline || local;
+  if (!context) throw new Error('Could not load the Earth–Moon context. '+notes.join(' · '));
+  if (used.size) notes.push('Backup snapshot · '+backup.updated);
+  if (baseline && !online) dates.push(Date.parse(backup.built));
+  const updated = dates.reduce((latest,t)=>Number.isFinite(t)?Math.max(latest,t):latest,-Infinity);
+  const source = [...sources, ...(used.size ? ['Packaged gaps: '+used.size] : []),
+    ...(failed.length ? ['Unavailable: '+failed.join(', ')] : [])].join(' · ');
+  return {pack:{...context,targets:[...rows.values()]},source,updated:Number.isFinite(updated)?new Date(updated).toISOString():null,
+    details:notes.join('\n')};
+}

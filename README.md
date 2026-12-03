@@ -1,16 +1,16 @@
 # Orbitarium
 
-[Open the static orbit map](https://felixlby.github.io/orbitarium/). The published page includes its orbit data and configuration and works without the local database service.
+[Open the static orbit map](https://felixlby.github.io/orbitarium/). On each visit the published page checks Cislunar Eye, KeepTrack and CelesTrak. It compares TLE epochs per NORAD ID and uses dated fallback records for gaps. No local service is required.
 
-To rebuild the published snapshot from a fresh checkout, run `npm ci` followed by `node scripts/build_site.mjs --package dist/orbitarium.zip`. The source and snapshot live on `main`, and GitHub Pages serves the standalone HTML from `gh-pages`.
+To rebuild the published snapshot from a fresh checkout, run `npm ci` followed by `node scripts/build_site.mjs --package dist/orbitarium.zip`. GitHub Actions publishes the map from `main`, refreshes the shared CelesTrak / IAU SatChecker OMM mirror every two hours, and deploys the HTML, `fallback/`, and mirror files together. SatChecker is checked daily. Every page visit checks the CelesTrak edition and reads the published mirror.
 
 Run `python -B scripts/online.py --open` to open the local map. The local map and Inspector read orbital data from `data/orbits.sqlite3`. Imports and online updates write to this database. The bottom-right status gives the data source and update time.
 
-Opening `dist/index.html` directly or on a static host loads the embedded orbit package and configuration. The static map stores personal display settings and observing site in the browser. Hover to preview an orbit, click to select, and double-click to follow. The orbit buttons in Targets can show individual or grouped trajectories. Click Earth to set a ground observing site and use Observe to search for a pass.
+The static map loads current upstream catalogs on opening. An unchanged Cislunar Eye edition can be served from a SHA-256 verified mirror. To export a single HTML file for disconnected use, build with `--offline`. The static map stores personal display settings and observing site in the browser. Hover to preview an orbit, click to select, and double-click to follow. The orbit buttons in Targets can show individual or grouped trajectories. Click Earth to set a ground observing site and use Observe to search for a pass.
 
 - `npm ci && npm run build` builds the static map and its default ZIP.
-- `node scripts/build_site.mjs --package <snapshot.zip> --config web/map/config.json` embeds a selected snapshot and configuration.
-- `npm run pack` produces a transport ZIP. Rebuild the HTML to publish a new static snapshot.
+- `node scripts/build_site.mjs --package <snapshot.zip> --config web/map/config.json` builds the live map and fallback files from a selected snapshot and configuration.
+- `npm run pack` produces a transport ZIP. Rebuild the static release to update its fallback records.
 - `npm test` and `npm run test:dist` check the data and the map.
 - See [Package format and inputs](docs/orbit-package.md) and the [Chinese quick start](QUICKSTART.md).
 

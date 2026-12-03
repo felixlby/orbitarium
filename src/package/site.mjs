@@ -3,6 +3,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildLiveBackup } from './live-backup.mjs';
 import { buildPackage } from './build.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -41,7 +42,8 @@ export async function buildSite(values) {
     const style = (await Promise.all(['shell.css','observer.css'].map(name=>readFile(local('web/map/'+name),'utf8')))).join('\n');
     const licenses = await Promise.all(['web/vendor/three/LICENSE','web/vendor/CELESTIAL_LICENSE','node_modules/satellite.js/LICENSE.md','node_modules/fflate/LICENSE'].map(f=>readFile(local(f),'utf8')));
     const script = ('/*! '+licenses.join('\n')+' */\n'+viewer).replaceAll('</script','<\\/script');
-    const fields = {ICON:'data:image/svg+xml;base64,'+icon.toString('base64'),PACKAGE:Buffer.from(packed).toString('base64'),SCRIPT:script,WORKSPACE_STYLE:style};
+    const fields = {ICON:'data:image/svg+xml;base64,'+icon.toString('base64'),PACKAGE:values.offline ? Buffer.from(packed).toString('base64') : '',SCRIPT:script,WORKSPACE_STYLE:style};
+    fields.LIVE = JSON.stringify(values.offline ? null : await buildLiveBackup(packed,folder,data)).replaceAll('<','\\u003c');
     fields.CONFIG = JSON.stringify(JSON.parse(await readFile(local(values.config || 'web/map/config.json'),'utf8'))).replaceAll('<','\\u003c');
     await writeFile(out,template.replace(/\{\{([A-Z_]+)\}\}/g,(_,key)=>fields[key]));
     console.log('Built orbit map:',out);

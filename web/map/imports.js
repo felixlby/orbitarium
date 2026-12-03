@@ -1,3 +1,4 @@
+import { loadLiveCatalog } from '../data/live-catalog.js';
 import { checkedTrack, mergeTracks, readPackage } from '../data/package.js';
 import { readCatalogFiles, fromStoredTles, saveCatalog } from '../leo/catalog-import.js';
 import { loadTLEFromURL, mergeRecord, TLE_SOURCES } from '../orbits/tle-loader.js';
@@ -66,6 +67,14 @@ export function bindImports(root, {getPack, install, getTime, selectPanel, onPac
     root.querySelector('[data-page="import"]').hidden=true;
     return {openPackagePicker(){},drop(){},async initialize(){
       try {
+        const backup=JSON.parse(document.getElementById('live-data')?.textContent || 'null');
+        if (backup) {
+          const assetBase=location.protocol==='file:' ? 'https://felixlby.github.io/orbitarium/' : document.baseURI;
+          const result=await loadLiveCatalog(backup,{assetBase,progress:message=>{document.getElementById('status').textContent=message;}});
+          await install(result.pack);
+          onDataStatus({...result,epoch:true});
+          return;
+        }
         const pack=await readPackage(await bundled());
         await install(pack);
         onDataStatus({source:pack.manifest.dataSource ? 'Static package · '+pack.manifest.dataSource : 'Static package',

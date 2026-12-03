@@ -11,7 +11,8 @@ self.onmessage = async ({data}) => {
     return;
   }
   if (data.lines) {
-    satellites = data.lines.map(([a,b])=>({satrec:twoline2satrec(a,b),earliestMs:earliestTleTime(a)}));
+    satellites = data.lines.map(record=>Array.isArray(record)
+      ? {satrec:twoline2satrec(...record),earliestMs:earliestTleTime(record[0])} : record);
     world = {quat:data.quat,earthQuaternion:World.prototype.earthQuaternion};
   }
   current=data;

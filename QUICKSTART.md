@@ -6,7 +6,7 @@
 
 在项目目录运行 `python -B scripts/online.py --open`，或在服务启动后打开 [本地地图](http://127.0.0.1:8766/)。主地图和同端口的 Inspector 共享磁盘数据库 `data/orbits.sqlite3`。首次启动从现有发布包和可用的本地旧数据初始化，以后刷新读取数据库。导入 ZIP、TLE、在线查询成功写入的数据可跨浏览器使用。切换活动包会切换对应的轨迹集合，TLE 按 NORAD 编号与历元合并。
 
-双击 `dist/index.html` 或把它放在普通静态服务器上，都会进入静态地图。轨道和默认配置随 HTML 发布。更新静态站时重新生成并替换 HTML。两版均会在当前浏览器保存个人显示偏好及观测地点。换浏览器、站点地址或端口后可能使用另一套偏好。右下角可查看当前数据来源和更新时间（UTC），单个目标的星历覆盖或 TLE 历元在 Targets 内查看。
+双击 `dist/index.html` 或把它放在普通静态服务器上，都会进入静态地图。每次打开时检查 Cislunar Eye、KeepTrack 和 CelesTrak。地月目录按上游清单校验，近地卫星按 NORAD 编号选用最新历元；缺少更新的目标使用发布时的备用数据。两版均会在当前浏览器保存个人显示偏好及观测地点。换浏览器、站点地址或端口后可能使用另一套偏好。右下角可查看当前数据来源和更新时间（UTC），单个目标的星历覆盖或 TLE 历元在 Targets 内查看。
 
 ## 地图操作
 
@@ -52,7 +52,7 @@ Orbitarium.getSkyAppearance();
 
 地球大气和气辉采用独立的晴空辐射传输模型。物理参数、可见谱线、定量查询示例及精度范围见[大气模型说明](docs/atmosphere.md)。
 
-要把本机当前数据发布为静态地图，在项目目录运行以下两条命令。第一条将数据库中当前选用的轨道包及其导入数据写入快照，第二条将快照和默认配置嵌入 HTML。
+要把本机当前数据发布为静态地图，在项目目录运行以下两条命令。第一条将数据库中当前选用的轨道包及其导入数据写入快照，第二条生成网页和分组备用数据。GitHub Actions 从 main 自动部署，并每两小时检查 CelesTrak、每天读取 IAU SatChecker，更新同源 OMM 镜像。其他托管环境需一并发布 `index.html`、`fallback/` 和 `python scripts/refresh_public_elements.py dist` 生成的两个镜像文件。
 
 ```powershell
 python scripts/export_library.py
@@ -86,7 +86,7 @@ node scripts/build_site.mjs --package data/exports/orbitarium.zip --config web/m
 - **Cislunar Eye → Fetch catalog** 检查上游最新发布版。发现新版本后，程序下载并校验整套目录、轨迹和时间轴，再载入页面。下次打开仍可使用取回的版本。**Published** 是上游发布时间，**checked** 是本次查询时间，两者均为 UTC。
 - **JPL Horizons** 可输入目录内的航天器名称（如 `LRO`、`JWST`）或 Horizons 航天器编号（如 `-85`）。点 **Fetch** 后，程序向 JPL 查询当前页面时间窗内的位置与速度，载入当前会话并选中目标。Inspector 显示来源与取回时间。连接失败或所选窗口无覆盖时，查询框下方会显示原因，当前轨迹仍可查看。
 - **NASA SSCWeb → List missions** 在线读取任务目录，列出覆盖当前页面时间窗的轨迹产品。选择 **ACE** 或 **ARTEMIS_P1** 等条目，点 **Fetch** 即可载入当前会话并查看 Inspector。名称带 **Predict** 的条目是预测产品。面板显示实际载入的 UTC 范围，轨迹在数据中断处断开。位置来自 SSCWeb，速度由相邻位置样本估算。
-- 直接打开 `dist/index.html` 可离线读取随站发布的数据。在本地服务入口打开地图或 Inspector 后可以导入或在线更新。
+- 需要完全离线时，在构建命令中增加 `--offline --out build/offline/index.html`，然后打开生成的 HTML。在本地服务入口打开地图或 Inspector 后可以导入或在线更新。
 
 ## 重新构建
 

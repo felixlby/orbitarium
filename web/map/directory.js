@@ -116,7 +116,7 @@ export function bindDirectory(root, getView, revealInspector) {
     let coverage, solution;
     if (tleEpochMs != null && !segment) {
       solution = 'SGP4 · Earth-centered TEME';
-      coverage = 'TLE epoch ' + stamp(tleEpochMs);
+      coverage = (target.sat.tle1 ? 'TLE' : 'OMM')+' epoch '+stamp(tleEpochMs);
       if (kind === 'none' || (view.markerTime === time && !positioned)) coverage = 'No trajectory at this time · ' + coverage;
     } else if (segment) {
       const center = (segment.center ?? target.track.center)==='moon' ? 'Moon' : 'Earth';
@@ -140,7 +140,7 @@ export function bindDirectory(root, getView, revealInspector) {
     find('[data-target-name]').textContent = target.name;
     find('[data-target-id]').textContent = identifier;
     find('[data-target-region]').textContent = orbit;
-    find('[data-target-source]').textContent = selected.source;
+    find('[data-target-source]').textContent = target.dataOrigin || selected.source;
     updateInspector();
   }
   function recolor(entries) {

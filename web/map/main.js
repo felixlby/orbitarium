@@ -58,9 +58,10 @@ const imports = bindImports(root,{
   getTime:() => view?.lastTime,
   install,
   bundled,
-  onDataStatus({source,updated}) {
+  onDataStatus({source,updated,details,epoch}) {
     const label = root.querySelector('[data-provenance]');
-    label.textContent = dataProvenance(source,updated);
+    label.textContent = dataProvenance(source,updated,epoch ? 'Latest edition / epoch' : 'Updated');
+    label.title = details || '';
     label.hidden = false;
   },
   selectPanel:workspace.selectPanel,

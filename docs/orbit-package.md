@@ -1,6 +1,6 @@
 # Orbitarium map packages
 
-The desktop service at `http://127.0.0.1:8766/` reads the local SQLite library. Opening the HTML directly or serving the build from a static host reads the package and display configuration embedded in the HTML. A static page stores display preferences in the browser and has no orbital import controls. Clearing site data resets those preferences. The helper on port 8765 handles trajectory requests for the desktop application.
+The desktop service at `http://127.0.0.1:8766/` reads the local SQLite library. The default static build checks the upstream catalogs on each open. It loads missing or newer fallback records from the release's hash-verified files. A single-file snapshot can be built with `--offline`. A static page stores display preferences in the browser and has no orbital import controls. Clearing site data resets those preferences. The helper on port 8765 handles trajectory requests for the desktop application.
 
 ## Desktop data directory
 
@@ -28,7 +28,7 @@ python scripts/export_library.py
 npm run build -- --package data/exports/orbitarium.zip --config web/map/config.json --out build/publish/index.html
 ```
 
-The final two commands publish the selected database contents. The exporter reads a consistent database snapshot, combines its base package and imported records, and verifies the result with the browser package reader before replacing the output. `--out` on the exporter selects a different ZIP destination. Publish the generated `index.html` for the map. Its embedded package also works offline. The ZIP alongside it is suitable for transport and reimport. The optional static Inspector requires its generated `inspector.html` and accompanying sidecars. The data timestamp in an exported map records the database update, independently of the HTML build and ZIP creation times.
+The final two commands publish the selected database contents. The exporter reads a consistent database snapshot, combines its base package and imported records, and verifies the result with the browser package reader before replacing the output. `--out` on the exporter selects a different ZIP destination. Publish the generated `index.html`, `fallback/`, and the `catalog-meta.json` and `elements.bin` produced by `python scripts/refresh_public_elements.py dist`. An explicit `--offline` export embeds the snapshot instead. The ZIP alongside it is suitable for transport and reimport. The optional static Inspector requires its generated `inspector.html` and accompanying sidecars. The data timestamp in an exported map records the database update, independently of the HTML build and ZIP creation times.
 
 For source-based builds, `--data` selects a catalog directory and `--leo-catalog` accepts KeepTrack records, TLE text or the bundled JS sidecar. Repeated `--overlay` arguments apply in order. A pack-only build produces a ZIP. Rebuild the HTML to publish new static data or defaults.
 
