@@ -193,11 +193,17 @@ try {
       await page.waitForFunction(()=>document.querySelector('#map').getAttribute('aria-label')==='Orbit map · Earth');
       await page.waitForTimeout(850);
       assert.ok(await page.evaluate(()=>Boolean(window.mapLabels.Earth)),'single-click keeps the distant Earth view');
-      await page.mouse.dblclick(center.x,center.y);
+      const beforeZoom=await page.evaluate(()=>window.mapCenters.Earth);
+      await page.mouse.dblclick(beforeZoom.x,beforeZoom.y);
     } else {
       await page.mouse.click(...await page.evaluate(n=>window.mapLabels[n],name));
     }
-    await page.waitForFunction(n=>document.querySelector('#map').getAttribute('aria-label')==='Orbit map · '+n && !window.mapLabels[n],name);
+    try {
+      await page.waitForFunction(n=>document.querySelector('#map').getAttribute('aria-label')==='Orbit map · '+n && !window.mapLabels[n],name);
+    } catch (cause) {
+      const view=await page.evaluate(()=>({label:document.querySelector('#map').getAttribute('aria-label'),earth:window.mapCenters.Earth,moon:window.mapCenters.Moon,labels:window.mapLabels}));
+      throw new Error(name+' focus failed: '+JSON.stringify(view),{cause});
+    }
     if (name==='Moon') {
       await toggleReferences();
       await reference('moon').check();
