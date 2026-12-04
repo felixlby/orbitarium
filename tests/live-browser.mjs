@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {unzipSync} from 'fflate';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
@@ -25,12 +26,21 @@ try {
   page.on('request',r=>sources.add(new URL(r.url()).hostname));
   // Start with all catalog and image transfers stalled. A real globe frame must still reach WebGL.
   let release;
-  let releaseMirror;
-  const mirrorGate=new Promise(resolve=>{releaseMirror=resolve;});
+  const archive=await readFile(new URL('../dist/orbitarium.zip',import.meta.url));
+  const tle=JSON.parse(new TextDecoder().decode(unzipSync(archive,{filter:file=>file.name==='tle.json'})['tle.json']));
+  const batch=Object.entries(tle).filter(([id])=>Number(id)<20000).slice(0,64);
+  assert.equal(batch.length,64);
+  const text=batch.map(([id,lines])=>['NORAD '+id,...lines].join('\n')).join('\n');
+  let releaseKeep;
+  const keepGate=new Promise(resolve=>{releaseKeep=resolve;});
   const gate=new Promise(resolve=>{release=resolve;});
   await page.route(/(?:\.jpg|\.json|\.bin|\.zip)(?:\?|$)|\/cislunar-eye\/|celestrak\.org/,async route=>{
-    const pathname=new URL(route.request().url()).pathname;
-    await (/(catalog-meta\.json|elements\.bin)$/.test(pathname) ? mirrorGate : gate);
+    if (new URL(route.request().url()).hostname==='app.keeptrack.space') {
+      await keepGate;
+      await route.fulfill({contentType:'text/plain',headers:{'Access-Control-Allow-Origin':'*'},body:text}).catch(()=>{});
+      return;
+    }
+    await gate;
     await route.continue().catch(()=>{});
   });
   await page.addInitScript(()=>{
@@ -54,15 +64,18 @@ try {
       assert.match(previewSelection,/ISS|ZARYA/i);
     }
     console.log('First interactive Earth frame (cold load, catalog requests stalled):',await page.evaluate(()=>Math.round(firstGlobeFrame)),'ms');
-    releaseMirror();
-    await page.waitForFunction(()=>{
+    const initialCount=Number(await page.locator('[data-provenance]').getAttribute('data-loaded'));
+    releaseKeep();
+    await page.waitForFunction(expected=>{
       const status=document.querySelector('[data-provenance]');
-      return Number(status.dataset.loaded)>1000 && status.dataset.loading==='true';
-    },null,{timeout:90000});
+      return Number(status.dataset.loaded)===expected && status.dataset.loading==='true';
+    },initialCount+batch.length,{timeout:60000});
+    await page.getByRole('searchbox').fill(batch[0][0]);
+    assert.ok(await page.locator('[data-target-id="leo-'+batch[0][0]+'"]').first().isVisible());
     assert.equal(await page.locator('[data-catalog-progress] progress').isVisible(),true);
     if (previewSelection) assert.equal(await page.locator('#map').getAttribute('aria-label'),previewSelection);
-    console.log('One mirror loaded while remaining feeds are stalled:',await page.locator('[data-loaded-count]').innerText());
-  } finally { releaseMirror(); release(); }
+    console.log('KeepTrack batch loaded while remaining feeds are stalled:',await page.locator('[data-loaded-count]').innerText());
+  } finally { releaseKeep(); release(); }
   // Intentional stalls above consume providers' timeout budgets on slow software-rendered CI.
   // Verify the real deployment's mirror integrity on an ordinary, uninterrupted page opening.
   await page.unrouteAll({behavior:'wait'});
