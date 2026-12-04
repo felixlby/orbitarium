@@ -25,7 +25,7 @@ const css = [theme, await read('web/leo/leo-panel.css', 'utf8'), ...await Promis
 const reference = JSON.parse(stellarReference), hipparcos = JSON.parse(hipparcosRaw);
 const stellar = JSON.stringify({ stars: hipparcos.stars, names: reference.names, cons: reference.cons, lines: reference.lines,
   meta: { stars: hipparcos.meta, overlays: reference.meta } });
-const license = `/* satellite.js\n${await read('node_modules/satellite.js/LICENSE.md', 'utf8')}\nThree.js r170\n${threeLicense}\nStarship IFT-14 / SatObserver-MX reference patterns\n${referenceLicense}\nStellar catalog derived from d3-celestial\n${celestialLicense}\n*/\n`;
+const license = `/* Orbitarium\n${await read('LICENSE', 'utf8')}\nCislunar Eye\n${await read('LICENSES/Cislunar-Eye.txt', 'utf8')}\nsatellite.js\n${await read('node_modules/satellite.js/LICENSE.md', 'utf8')}\nThree.js r170\n${threeLicense}\nStarship IFT-14 / SatObserver-MX reference patterns\n${referenceLicense}\nStellar catalog derived from d3-celestial\n${celestialLicense}\n*/\n`;
 const script = (license + viewer).replaceAll('</script', '<\\/script');
 const about = [
   '<p>Artificial objects in the Earth–Moon system and near Sun–Earth L1/L2. Positions are geometric ICRF states interpolated (cubic Hermite, never extrapolated in the page) from tracks computed offline; times are UTC. Bodies and distances are to scale; markers are enlarged.</p>',

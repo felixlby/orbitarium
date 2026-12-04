@@ -14,6 +14,14 @@ The static map loads current upstream catalogs on opening. An unchanged Cislunar
 - `npm test` and `npm run test:dist` check the data and the map.
 - See [Package format and inputs](docs/orbit-package.md) and the [Chinese quick start](QUICKSTART.md).
 
+## Copyright and license
+
+Orbitarium builds on **Cislunar Eye** by **Zhuoxiao**. The original software is copyright (c) 2026 Zhuoxiao and is licensed under the MIT License. [Upstream project](https://github.com/exoplanet5/cislunar-eye) | [Original license](LICENSES/Cislunar-Eye.txt)
+
+Original code and documentation contributed to Orbitarium are copyright (c) 2026 Orbitarium contributors and are also licensed under the MIT License. When redistributing the combined software or substantial portions of it, retain the applicable copyright and permission notices. [Orbitarium license](LICENSE)
+
+Third-party libraries, orbital catalogs, ephemerides, star catalogs and imagery retain their respective licenses and terms of use. The vendor directory includes notices for [Three.js](web/vendor/three/LICENSE), [d3-celestial](web/vendor/CELESTIAL_LICENSE) and [Starship reference code](web/vendor/STARSHIP_LICENSE).
+
 ## Earlier inspector and upstream pipeline
 
 The following documentation describes the original Cislunar Eye inspector. For this application use
