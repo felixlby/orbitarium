@@ -79,6 +79,31 @@ test('map states and both trail halves meet the marker in Earth-centered ICRF', 
   const positions = new Float64Array(6), valid = new Uint8Array(2);
   const anchor = new Vector3(), head = new Vector3();
   catalog.positionAt(sat,t,state); anchor.fromArray(state);
+  for (const batch of [false,true]) {
+    const span={past:120,future:90}, job=catalog.trailSteps(sat,t,0,{batch,span});
+    let step;
+    do { step=job.next(); } while (!step.done);
+    const runs=step.value;
+    assert.equal(runs[0].times[0],t-120000);
+    assert.equal(runs.at(-1).times.at(-1),t+90000);
+    for (const run of runs) {
+      for (const pattern of ['solid','dashed','forecast']) {
+        const line=new MapTrail(run,sat.color,anchor,pattern);
+        line.update(t,span,anchor,.001);
+        assert.equal(Boolean(line.material.isLineDashedMaterial),pattern==='dashed' || pattern==='forecast' && run.future);
+        line.material.dispose(); line.geometry.dispose();
+      }
+    }
+  }
+  const day=86400000;
+  const overview=catalog.trailSteps(sat,t,0,{batch:true,span:{past:86400,future:86400},maxTurns:1});
+  let overviewStep;
+  do { overviewStep=overview.next(); } while (!overviewStep.done);
+  const overviewRuns=overviewStep.value;
+  assert.equal(overviewRuns[0].times[0],t-day);
+  assert.equal(overviewRuns.at(-1).times.at(-1),t+day);
+  assert.ok(overviewRuns.length>=4 && overviewRuns.reduce((n,r)=>n+r.times.length,0)<120);
+  assert.ok(overviewRuns.every(r=>r.times.at(-1)-r.times[0]<=sat.sat.periodMinutes*60000));
   const lines = catalog.trail(sat,t,30000).map(run=>new MapTrail(run,sat.color,anchor));
   for (const offset of [0,12000]) {
     const from=start+offset;

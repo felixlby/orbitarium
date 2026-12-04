@@ -92,7 +92,7 @@
         <button type="button" data-section="satellites" aria-pressed="true">Satellites</button>
         <button type="button" data-section="sky" aria-pressed="false">Sky</button>
         <button type="button" data-section="layers" aria-pressed="false">Layers</button>
-        <button type="button" data-section="orbits" aria-pressed="false">Reference orbits</button>
+        <button type="button" data-section="orbits" aria-pressed="false">Orbits &amp; time</button>
       </nav>
       <form class="orbit-form">
         <section data-section-view="satellites" aria-labelledby="orbit-settings-sat">
@@ -142,7 +142,19 @@
           <label class="orbit-setting"><span>Constellations</span><input type="checkbox" name="constellations"></label>
         </section>
         <section id="references" data-section-view="orbits" aria-labelledby="orbit-settings-orbits" hidden>
-          <h3 class="orbit-sr" id="orbit-settings-orbits">Reference orbits</h3>
+          <h3 class="orbit-sr" id="orbit-settings-orbits">Orbits and time</h3>
+          <label class="orbit-setting"><span>Timeline width</span>
+            <select name="timelineDays"><option value="0.25">6 hours</option><option value="1">1 day</option><option value="7" selected>7 days</option><option value="30">30 days</option><option value="365">365 days</option></select>
+          </label>
+          <label class="orbit-setting"><span>Orbit line style</span>
+            <select name="trailStyle"><option value="forecast">Dash future only</option><option value="solid">Solid</option><option value="dashed">Dashed</option></select>
+          </label>
+          <label class="orbit-setting"><span>Orbit time window<small>Large groups sample repeated revolutions. Select one orbit for full detail.</small></span>
+            <select name="trailWindow"><option value="auto">Per orbit</option><option value="custom">Custom</option></select>
+          </label>
+          <label class="orbit-setting" data-trail-hours hidden><span>Past</span><input type="number" name="pastHours" min="0" max="168" step="any" value="6"><span class="orbit-unit">h</span></label>
+          <label class="orbit-setting" data-trail-hours hidden><span>Future</span><input type="number" name="futureHours" min="0" max="168" step="any" value="6"><span class="orbit-unit">h</span></label>
+          <h4 class="orbit-reference-heading">Reference orbits</h4>
           <label class="orbit-setting"><span>CSS (Tiangong)<small></small></span><input type="checkbox" name="css" value="css" disabled></label>
           <label class="orbit-setting"><span>International Space Station<small></small></span><input type="checkbox" name="iss" value="iss" disabled></label>
           <label class="orbit-setting"><span>Geostationary ring<small></small></span><input type="checkbox" name="geo" value="geo" disabled></label>
@@ -159,8 +171,12 @@
     </aside>
 
     <aside class="orbit-inspector" aria-labelledby="orbit-preview-inspector" hidden>
-      <div class="orbit-side-title"><h2 id="orbit-preview-inspector">Inspector</h2><button type="button" class="orbit-close" data-close-inspector aria-label="Close Inspector">×</button></div>
-      <div class="orbit-inspector-data">
+      <div class="orbit-side-title">
+        <h2 id="orbit-preview-inspector">Inspector</h2>
+        <button type="button" class="orbit-inspector-toggle" data-toggle-inspector aria-controls="orbit-inspector-details" aria-expanded="true" aria-label="Collapse Inspector" title="Collapse Inspector">▾</button>
+        <button type="button" class="orbit-close" data-close-inspector aria-label="Close Inspector" title="Clear selection">×</button>
+      </div>
+      <div class="orbit-inspector-data" id="orbit-inspector-details">
         <span class="orbit-readout-label">TARGET</span>
         <h3 data-target-name></h3>
         <dl>

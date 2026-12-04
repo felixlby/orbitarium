@@ -1,10 +1,12 @@
+import { OrbitNavigation, MapOrbitControls, nearEarthTarget } from './navigation.js';
 import { earthSiteAt } from './observer.js';
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Bodies } from '../scene/bodies.js';
+import { refineEarthImagery } from './earth-imagery.js';
 import { CelestialBackground } from './celestial-background.js';
 import { MapTrail, trailLookaheadMs } from './trail.js';
 import { PinnedTrails } from './pinned-trails.js';
+import { defaultOrbitSettings, trailSpan } from './orbit-settings.js';
 import { MapLayers } from './map-layers.js';
 import { MapMarkers, bodyTags } from './markers.js';
 import { photosphere } from './photosphere.js';
@@ -17,11 +19,11 @@ const halfLunarPeriodSeconds = 27.3217 * 86400 / 2;
 
 function geostationaryRing() {
   const radius=42164/RE_KM;
-  const points=Array.from({length:512},(_,i)=>{
+  const points=Array.from({length:513},(_,i)=>{
     const angle=2*Math.PI*i/512;
     return new THREE.Vector3(radius*Math.cos(angle),0,radius*Math.sin(angle));
   });
-  return new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(points),
+  return new THREE.Line(new THREE.BufferGeometry().setFromPoints(points),
     new THREE.LineBasicMaterial({color:0x72b6af,transparent:true,opacity:.72,depthWrite:false}));
 }
 
@@ -36,7 +38,7 @@ export class OrbitMap {
     this.atmosphere = new AtmospherePass(this.renderer);
     this.overlays = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(40,1,0.0000002,1e6);
-    this.controls = new OrbitControls(this.camera,canvas);
+    this.controls = new MapOrbitControls(this.camera,canvas);
     this.controls.maxDistance = 1e5;
     this.controls.rotateSpeed = .45;
     this.controls.panSpeed = .7;
@@ -45,11 +47,16 @@ export class OrbitMap {
     this.controls.dampingFactor = .16;
     this.controls.mouseButtons.MIDDLE = THREE.MOUSE.ROTATE;
     this.controls.mouseButtons.RIGHT = null;
+    this.navigation = new OrbitNavigation(this.camera,this.controls);
+    this.navigation.onInterrupt=()=>{this.following=null; this.relocate=false;};
+    this.navPoint = new THREE.Vector3();
+    this.gravityUp = new THREE.Vector3();
     this.followAnchor = new THREE.Vector3();
     this.followDelta = new THREE.Vector3();
     this.sky = new CelestialBackground(assets.sky,this.renderer,assets.stars);
     this.mapLayers = new MapLayers(this.sky);
     this.pinned = new PinnedTrails(this.overlays);
+    this.trailSettings = defaultOrbitSettings;
     this.detailedTrails=[];
     this.lines = new Map();
     this.references = new Set();
@@ -61,8 +68,8 @@ export class OrbitMap {
       this.renderer.setSize(this.width,this.height,false);
       this.camera.aspect = this.width / Math.max(this.height,1); this.camera.updateProjectionMatrix(); this.projectAgain = this.redraw = true;
     }).observe(canvas);
-    const hit = e => this.markers?.pick(e.clientX,e.clientY) || null;
-    let down = null, clicked = null;
+    const hit = e => this.navigation.pick(this,e.clientX,e.clientY,bodyTags);
+    let down = null, clicked = null, lastClick = null;
     canvas.addEventListener('pointerdown', e => {
       if (e.pointerType==='mouse') {
         e.preventDefault();
@@ -84,10 +91,13 @@ export class OrbitMap {
     canvas.addEventListener('pointerleave', () => { this.pointer = this.hovered = null; this.redraw = true; });
     canvas.addEventListener('pointerup', e => {
       if (down && e.button===0 && down.pointer===e.pointerId && Math.hypot(e.clientX-down.x,e.clientY-down.y)<5) {
-        const id=down.id;
+        // A rolling gravity frame may shift the label between the two pointer events.
+        const repeat=lastClick && e.timeStamp-lastClick.stamp<500 && Math.hypot(e.clientX-lastClick.x,e.clientY-lastClick.y)<4;
+        const id=repeat ? lastClick.id : down.id;
+        lastClick={id,x:e.clientX,y:e.clientY,stamp:e.timeStamp};
         clicked=id;
         const site=e.button===0 && this.onEarthSite && (this.pickingSite || !id) && earthSiteAt(this,e);
-        if (site) { clicked=null; this.onEarthSite(site); }
+        if (site) { clicked=null; lastClick=null; this.onEarthSite(site); }
         else if (id===bodyTags.earth.id || id===bodyTags.moon.id) this.focus(id);
         else this.select(id);
       }
@@ -132,17 +142,23 @@ export class OrbitMap {
       this.following === bodyTags.earth.id || this.following === bodyTags.moon.id) ? this.following : null;
     Object.assign(this,{ catalog,motion,markers,scene,bodies,sunDisk,epoch,started:performance.now(),lastTime:null,markerTime:null,
       selected:previousTarget,hovered:null,pointer:null,following:previousFollow,redraw:true });
-    if (preserveView) return;
+    if (preserveView) {
+      if (this.returnPose && !previousTarget) this.releaseFollow();
+      return;
+    }
+    this.navigation.flight=this.returnPose=null;
+    this.navigation.stopInertia();
+    this.navigation.applyUp(new THREE.Vector3(0,1,0));
     this.controls.target.set(0,0,0);
     const sun = w.sun;
     this.camera.position.set(sun[0],sun[2],-sun[1]).normalize().applyAxisAngle(new THREE.Vector3(0,1,0),.68).multiplyScalar(4.6);
     this.controls.minDistance = 1.04; this.controls.update();
     this.canvas.setAttribute('aria-label','Orbit map');
   }
-  select(id) {
+  select(id,release=true) {
     const changed = id !== this.selected;
     this.selected = id; this.redraw = true;
-    if (this.following !== id) this.following = null;
+    if (release && changed && this.returnPose) this.releaseFollow();
     this.canvas.setAttribute('aria-label', id ? 'Orbit map · '+this.catalog.byId.get(id).name : 'Orbit map');
     if (changed) this.onSelection?.(id);
   }
@@ -152,6 +168,7 @@ export class OrbitMap {
   }
   seek(time) {
     const {t0,t1} = this.catalog.world;
+    if (this.following && Math.abs(time-this.timeAt())>1000) this.relocate=true;
     this.epoch = Math.max(t0,Math.min(t1,time));
     this.started = performance.now();
     this.pinned.reset();
@@ -166,7 +183,10 @@ export class OrbitMap {
   }
   setFrame(frame) {
     if (this.catalog.world.frame === frame) return;
-    this.catalog.world.frame = frame;
+    const world=this.catalog.world, oldBasis=world.S.slice();
+    world.frame=frame;
+    world.evaluate(this.lastTime ?? this.timeAt());
+    this.navigation.rotateFrame(oldBasis,world.S,this.followAnchor,this.returnPose);
     this.lastTime = this.markerTime = null;
     this.markers.valid.fill(0);
     this.clearLines();
@@ -178,6 +198,21 @@ export class OrbitMap {
     for (const target of targets) this.clearLine(target);
     if (this.pinned.targets.length && targets.some(target=>target.orbitEnabled)) this.pinned.reset();
     this.projectAgain = this.redraw = true;
+  }
+  setTrailSettings(settings) {
+    const previous=this.trailSettings;
+    if (['trailStyle','trailWindow','pastHours','futureHours'].every(key=>previous[key]===settings[key])) return;
+    this.trailSettings=settings;
+    this.clearLines();
+    this.pinned.configure(settings);
+    const dashed=settings.trailStyle==='dashed';
+    if (Boolean(this.geo.material.isLineDashedMaterial)!==dashed) {
+      const style={color:this.geo.material.color,transparent:true,opacity:.72,depthWrite:false};
+      this.geo.material.dispose();
+      this.geo.material=dashed ? new THREE.LineDashedMaterial(style) : new THREE.LineBasicMaterial(style);
+      if (dashed) this.geo.computeLineDistances();
+    }
+    this.redraw=true;
   }
   setReferences(keys) {
     this.references=new Set(keys);
@@ -204,25 +239,92 @@ export class OrbitMap {
     if (this.markers) this.markers.visibility = settings;
     this.projectAgain = this.redraw = true;
   }
+  bodyFor(id) {
+    if (id===bodyTags.earth.id) return this.bodies.earth;
+    if (id===bodyTags.moon.id) return this.bodies.moon;
+    return null;
+  }
+  fly(id,point,pivotOffset,eyeOffset,minDistance) {
+    this.following=id; this.relocate=false;
+    this.followAnchor.copy(point);
+    this.navigation.begin(point,pivotOffset,eyeOffset,minDistance,performance.now());
+    this.projectAgain=this.redraw=true;
+  }
+  releaseFollow() {
+    const pose=this.returnPose;
+    if (!pose) return;
+    this.returnPose=null;
+    const point=this.bodyFor(pose.body).position;
+    this.fly(pose.body,point,pose.pivotOffset,pose.eyeOffset,pose.minDistance);
+    this.onBodyFocus?.(pose.body===bodyTags.moon.id?'moon':'earth');
+  }
   focus(id) {
-    if (id===bodyTags.earth.id || id===bodyTags.moon.id) {
+    const body=this.bodyFor(id);
+    const eyeOffset=this.camera.position.clone().sub(this.controls.target);
+    if (body) {
       const lunar=id===bodyTags.moon.id, radius=lunar ? this.bodies.moonRadius : 1;
-      const point=this.bodies[lunar ? 'moon' : 'earth'].position;
-      const direction=this.camera.position.clone().sub(this.controls.target).normalize();
-      this.select(null); this.following=id; this.pointer=this.hovered=null;
-      this.followAnchor.copy(point); this.controls.target.copy(point); this.camera.position.copy(point).addScaledVector(direction,4.6*radius);
-      this.controls.minDistance=1.04*radius; this.controls.update();
+      this.select(null,false); this.returnPose=null; this.pointer=this.hovered=null;
+      this.fly(id,body.position,new THREE.Vector3(),eyeOffset.setLength(4.6*radius),1.04*radius);
       this.canvas.setAttribute('aria-label','Orbit map · '+(lunar ? 'Moon' : 'Earth'));
       this.onBodyFocus?.(lunar ? 'moon' : 'earth');
       return;
     }
-    const i = this.markers.index.get(id);
-    if (!this.markers.valid[i] || this.catalog.byId.get(id).hidden) return;
-    this.select(id); this.following = id;
-    const point = new THREE.Vector3().fromArray(this.markers.positions,3*i);
-    const direction = this.camera.position.clone().sub(point).normalize();
-    this.followAnchor.copy(point); this.controls.target.copy(point); this.camera.position.copy(point).addScaledVector(direction,.7);
-    this.controls.minDistance = .00002; this.controls.update();
+    const i=this.markers.index.get(id), target=this.catalog.byId.get(id);
+    if (!this.markers.valid[i] || target.hidden) return;
+    if (!this.returnPose) {
+      const bodyId=this.bodyFor(this.following) ? this.following : bodyTags.earth.id;
+      this.returnPose={body:bodyId,pivotOffset:this.controls.target.clone().sub(this.bodyFor(bodyId).position),
+        eyeOffset:eyeOffset.clone(),minDistance:this.controls.minDistance};
+    }
+    this.select(id,false);
+    const point=new THREE.Vector3().fromArray(this.markers.positions,3*i);
+    eyeOffset.copy(this.camera.position).sub(point).normalize();
+    const radial=point.clone().sub(this.bodies.earth.position);
+    if (nearEarthTarget(target,radial.length())) {
+      radial.normalize();
+      const vertical=eyeOffset.dot(radial);
+      if (vertical<.2 || vertical>.97) {
+        // Approach a far-side satellite above its local horizon and avoid the nadir roll singularity.
+        eyeOffset.addScaledVector(radial,-vertical);
+        if (eyeOffset.lengthSq()<1e-10) eyeOffset.setFromMatrixColumn(this.camera.matrixWorld,0).projectOnPlane(radial);
+        eyeOffset.normalize().addScaledVector(radial,vertical<.2 ? .3 : 2).normalize();
+      }
+    }
+    this.fly(id,point,new THREE.Vector3(),eyeOffset.setLength(.7),.00002);
+  }
+  updateNavigation(stamp,newMarkers) {
+    const body=this.bodyFor(this.following);
+    const i=this.markers.index.get(this.following);
+    let point=body?.position;
+    if (this.following && !body && this.markers.valid[i] && !this.catalog.byId.get(this.following).hidden) {
+      point=this.navPoint.fromArray(this.markers.positions,3*i);
+    } else if (this.following && !body && newMarkers) {
+      this.releaseFollow();
+      point=this.bodyFor(this.following)?.position;
+    }
+    if (point) {
+      if (this.relocate && !this.navigation.flight) {
+        const pivotOffset=this.controls.target.clone().sub(this.followAnchor);
+        const eyeOffset=this.camera.position.clone().sub(this.controls.target);
+        this.fly(this.following,point,pivotOffset,eyeOffset,this.controls.minDistance);
+      }
+      this.relocate=false;
+      if (this.navigation.flight) {
+        this.navigation.advance(point,stamp);
+        this.followAnchor.copy(point); this.projectAgain=this.redraw=true;
+      } else this.translateFollow(point);
+    }
+    const selected=this.catalog.byId.get(this.selected), j=this.markers.index.get(this.selected);
+    let radial=null;
+    if (selected && this.markers.valid[j]) {
+      const up=this.gravityUp.fromArray(this.markers.positions,3*j).sub(this.bodies.earth.position);
+      if (nearEarthTarget(selected,up.length())) radial=up.normalize();
+    } else if (selected && this.markerTime==null) {
+      // Hold the current roll while a scrubbed epoch is waiting for its worker.
+      radial=this.camera.up;
+    }
+    this.navigation.tickUp(radial,stamp);
+    this.navigation.sensitivity(this.bodies.earth.position,this.bodies.moon.position,this.bodies.moonRadius);
   }
   translateFollow(point) {
     this.followDelta.subVectors(point,this.followAnchor);
@@ -252,7 +354,13 @@ export class OrbitMap {
       const target=this.referenceTargets[key];
       if (target && !target.hidden && (key==='moon' || this.markers.valid[this.markers.index.get(target.id)])) active.add(target);
     }
-    if (this.geo.visible) this.geo.quaternion.copy(this.bodies.earth.quaternion);
+    if (this.geo.visible) {
+      this.geo.quaternion.copy(this.bodies.earth.quaternion);
+      if (this.geo.material.isLineDashedMaterial) {
+        const pixel=2*this.camera.position.distanceTo(this.bodies.earth.position)/(this.height*this.camera.projectionMatrix.elements[5]);
+        this.geo.material.dashSize=6*pixel; this.geo.material.gapSize=4*pixel;
+      }
+    }
     for (const target of this.lines.keys()) if (!active.has(target)) this.clearLine(target);
     const head = new THREE.Vector3();
     for (const target of active) {
@@ -262,14 +370,15 @@ export class OrbitMap {
       if (!entry || time<entry.from || time>=entry.until) {
         this.clearLine(target);
         const from = this.direction<0 ? Math.max(this.catalog.world.t0,time-trailLookaheadMs) : time;
-        entry={runs:[],from,until:from+trailLookaheadMs*2,job:this.catalog.trailSteps(target,from,trailLookaheadMs*2)};
+        const span=trailSpan(target,this.trailSettings);
+        entry={runs:[],from,span,until:from+trailLookaheadMs*2,job:this.catalog.trailSteps(target,from,trailLookaheadMs*2,{span})};
         this.lines.set(target,entry);
       }
       if (entry.job) {
         while (performance.now()<deadline) {
           const step=entry.job.next();
           if (!step.done) continue;
-          entry.runs=step.value.map(run=>new MapTrail(run,target.color,head));
+          entry.runs=step.value.map(run=>new MapTrail(run,target.color,head,this.trailSettings.trailStyle));
           for (const line of entry.runs) this.overlays.add(line);
           entry.job=null;
           break;
@@ -277,7 +386,7 @@ export class OrbitMap {
         if (entry.job) pending=true;
       }
       const pixel=2*this.camera.position.distanceTo(head)/(this.height*this.camera.projectionMatrix.elements[5]);
-      for (const line of entry.runs) line.update(time,target.span,head,pixel);
+      for (const line of entry.runs) line.update(time,entry.span,head,pixel);
     }
     return this.pinned.update(this.catalog,time,this.height*this.camera.projectionMatrix.elements[5]/2) || pending;
   }
@@ -295,7 +404,7 @@ export class OrbitMap {
     }
     if (this.pointerMoved) {
       this.pointerMoved=false;
-      const hovered=this.pointer ? this.markers.pick(...this.pointer) : null;
+      const hovered=this.pointer ? this.navigation.pick(this,...this.pointer,bodyTags) : null;
       if (hovered!==this.hovered) { this.hovered=hovered; this.redraw=true; }
     }
     if (moved) {
@@ -304,30 +413,20 @@ export class OrbitMap {
       this.bodies.update(time,origin); this.lastTime = time;
     }
     if (newMarkers && world.frame !== 'eci') this.markers.rotate(world.S);
-    if (moved || newMarkers) {
-      this.onTime?.(time,hadMarkers !== (this.markerTime != null));
-      if (this.following===bodyTags.earth.id || this.following===bodyTags.moon.id) {
-        const p=this.bodies[this.following===bodyTags.moon.id ? 'moon' : 'earth'].position;
-        this.translateFollow(p);
-      } else if (this.following && newMarkers) {
-        const i = this.markers.index.get(this.following);
-        if (this.markers.valid[i] && !this.catalog.byId.get(this.following).hidden) {
-          const p = new THREE.Vector3().fromArray(this.markers.positions,3*i);
-          this.translateFollow(p);
-        } else this.following = null;
-      }
-    }
+    if (moved || newMarkers) this.onTime?.(time,hadMarkers !== (this.markerTime != null));
+    this.updateNavigation(stamp,newMarkers);
     this.controls.update();
     if (!moved && !newMarkers && !this.redraw) return;
     this.camera.updateMatrixWorld();
     const refreshBackdrop = moved || this.projectAgain;
+    if (refreshBackdrop) refineEarthImagery(this);
     const reproject = refreshBackdrop || newMarkers;
     if (reproject) {
       this.markers.project(this.camera,this.bodies,this.width,this.height); this.projectAgain = false;
     }
     this.markers.draw(this.width,this.height,this.renderer.getPixelRatio(),this.selected,this.hovered);
     if (this.pointer && reproject) {
-      const id = this.markers.pick(...this.pointer);
+      const id = this.navigation.pick(this,...this.pointer,bodyTags);
       if (id !== this.hovered) {
         this.hovered = id;
         this.markers.draw(this.width,this.height,this.renderer.getPixelRatio(),this.selected,id);

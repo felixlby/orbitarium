@@ -14,6 +14,8 @@ The static map loads current upstream catalogs on opening. An unchanged Cislunar
 - `npm test` and `npm run test:dist` check the data and the map.
 - See [Package format and inputs](docs/orbit-package.md) and the [Chinese quick start](QUICKSTART.md).
 
+Close Earth views use 8192 by 4096 NASA satellite mosaics. Daytime land cover comes from the September 2004 MODIS composite. Night lights use the 2016 Suomi NPP VIIRS composite. [NASA Blue Marble Next Generation](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/) | [NASA Black Marble](https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/)
+
 ## Copyright and license
 
 Orbitarium builds on **Cislunar Eye** by **Zhuoxiao**. The original software is copyright (c) 2026 Zhuoxiao and is licensed under the MIT License. [Upstream project](https://github.com/exoplanet5/cislunar-eye) | [Original license](LICENSES/Cislunar-Eye.txt)

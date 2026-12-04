@@ -26,6 +26,8 @@ export function bindDirectory(root, getView, revealInspector) {
   const find = selector => root.querySelector(selector);
   const list = find('.orbit-directory'), search = find('.orbit-search input'), mode = find('[data-group-mode]');
   const inspector = find('.orbit-inspector'), focus = find('[data-focus-target]');
+  const disclosure=find('[data-toggle-inspector]'), details=find('#orbit-inspector-details');
+  let collapsed=preference('inspectorCollapsed',false)===true;
   const palette = find('#orbit-color-palette'), grid = find('.orbit-palette-grid');
   const saved = preference('directory',{});
   function pairs(key,valid) {
@@ -99,8 +101,23 @@ export function bindDirectory(root, getView, revealInspector) {
     (grid.querySelector('[aria-pressed="true"]') || grid.firstElementChild).focus({preventScroll:true});
   }
 
+  function syncDisclosure() {
+    details.hidden=collapsed;
+    inspector.dataset.collapsed=String(collapsed);
+    const title=collapsed ? 'Expand Inspector' : 'Collapse Inspector';
+    disclosure.setAttribute('aria-expanded',String(!collapsed));
+    disclosure.setAttribute('aria-label',title);
+    disclosure.title=title;
+    find('#orbit-preview-inspector').textContent=collapsed && selected ? selected.target.name : 'Inspector';
+  }
+  disclosure.addEventListener('click',()=>{
+    collapsed=!collapsed;
+    savePreference('inspectorCollapsed',collapsed);
+    syncDisclosure();
+    if (!collapsed) updateInspector();
+  });
   function updateInspector() {
-    if (!selected) return;
+    if (!selected || collapsed) return;
     const {target} = selected;
     const custom = overrides.has(target.id);
     find('[data-target-color]').style.backgroundColor = target.color;
@@ -134,6 +151,7 @@ export function bindDirectory(root, getView, revealInspector) {
   function showSelection(id) {
     selected = rows.get(id) || null;
     inspector.hidden = !selected;
+    syncDisclosure();
     for (const item of list.querySelectorAll('[data-target-id]')) item.setAttribute('aria-pressed',String(item.dataset.targetId === id));
     if (!selected) return;
     const {target,orbit,identifier} = selected;

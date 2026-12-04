@@ -17,7 +17,7 @@ const viewer = await browserBundle('web/app.js');
 const read = (p, enc) => readFile(path.join(root, p), enc);
 const [template, theme, stellarReference, hipparcosRaw, earth, night, moon, threeLicense, referenceLicense, celestialLicense] = await Promise.all([
   read('web/index.template.html', 'utf8'), read('web/theme.css', 'utf8'), read('web/assets/stars.json', 'utf8'), read('web/assets/hipparcos.json', 'utf8'),
-  read('web/assets/earth_4096.jpg'), read('web/assets/earth_night_2400.jpg'), read('web/assets/moon_4096.jpg'), read('web/vendor/three/LICENSE', 'utf8'),
+  read('web/assets/earth-day-8192.jpg'), read('web/assets/earth-night-8192.jpg'), read('web/assets/moon_4096.jpg'), read('web/vendor/three/LICENSE', 'utf8'),
   read('web/vendor/STARSHIP_LICENSE', 'utf8'), read('web/vendor/CELESTIAL_LICENSE', 'utf8'),
 ]);
 const sheets = (await readdir(path.join(root, 'web/css')).catch(() => [])).filter(f => f.endsWith('.css')).sort();
@@ -33,7 +33,7 @@ const about = [
   '<p><strong>Lagrange points.</strong> CR3BP collinear roots (μ<sub>EM</sub> = 0.0121506, μ<sub>SE</sub> = 3.0404×10⁻⁶) scaled to the instantaneous separations; EM-L4/L5 lie ±60° from the Moon in its instantaneous orbit plane. SE-L1/L2 are nearly stationary in the Sun–Earth frame; EM-L1…L5 co-move with the Moon.</p>',
   '<p><strong>Data quality.</strong> Each segment carries its source and class: ref / pred (agency ephemeris), fit (orbit fit inside its data arc), extrap (latest orbit propagated; hollow marker, dashed trail), gp (Space-Track GP; dimmer). Caveats from the target list are shown in the readout and the list tooltip. Objects without a public ephemeris are listed, not drawn.</p>',
   '<p><strong>NEOCP on request.</strong> Type a temporary designation (case-sensitive) or pick one from the MPC NEOCP list, which the page reads directly; the local helper (<code>make serve</code>, 127.0.0.1:8765) fetches the MPC observations and Bill Gray’s neocp2 pseudo-MPEC, fits the orbit with find_orb and returns the track and tracklets for this window. Requested objects are kept in the URL and redrawn on reload.</p>',
-  '<p>Earth: NASA Blue Marble NG, 4096×2048; night side: NASA Earth Observatory city lights, 2400×1200. Moon: LROC WAC mosaic. Stars: 9,827 Hipparcos stars (V &lt; 6.6), deliberately subdued.</p>',
+  '<p>Earth: NASA Blue Marble Next Generation, September 2004; night lights: NASA Black Marble, Suomi NPP VIIRS, 2016. Both maps are 8192×4096. Moon: LROC WAC mosaic. Stars: 9,827 Hipparcos stars (V &lt; 6.6), deliberately subdued.</p>',
   '<p class="fine">Data: JPL Horizons · JPL DE440s · Minor Planet Center (NEOCP, observations) · Project Pluto / Bill Gray (neocp2, find_orb, TLEs) · Space-Track.org · ESA Hipparcos · d3-celestial · three.js.</p>',
   '<p class="fine">Illustration: Mickey</p>',
 ].join('');

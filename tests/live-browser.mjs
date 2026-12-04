@@ -34,5 +34,17 @@ try {
   console.log(provenance,await label.getAttribute('title'));
   assert.match(provenance,/Cislunar Eye/);
   if (remote) assert.match(provenance.split('Unavailable:')[0],/Public OMM mirror/);
+  assert.equal(await page.locator('[name="timelineDays"]').inputValue(),'7');
+  assert.equal(await page.locator('[name="trailStyle"]').inputValue(),'forecast');
+  const targets=page.locator('[data-page="targets"]');
+  if (await targets.getAttribute('aria-expanded')!=='true') await targets.click();
+  await page.getByRole('searchbox').fill('25544');
+  await page.locator('.orbit-target-button').filter({hasText:'NORAD 25544'}).first().click();
+  const selected=await page.locator('#map').getAttribute('aria-label');
+  await page.getByRole('button',{name:'Collapse Inspector'}).click();
+  assert.equal(await page.locator('#orbit-inspector-details').isVisible(),false);
+  assert.equal(await page.locator('#map').getAttribute('aria-label'),selected);
+  await page.getByRole('button',{name:'Expand Inspector'}).click();
+  assert.equal(await page.locator('#orbit-inspector-details').isVisible(),true);
   assert.deepEqual(errors,[]);
 } finally { await browser.close(); if (!remote) server.close(); }

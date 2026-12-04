@@ -5,7 +5,9 @@ import { changeVisibility, defaultVisibility } from './visibility.js';
 import { sampleAtmosphere } from '../atmosphere/radiance.js';
 import { bytes } from '../loader.js';
 import earth from '../assets/earth_4096.jpg';
-import night from '../assets/earth_night_2400.jpg';
+import night from '../assets/earth-night-4096.jpg';
+import earthDetail from '../assets/earth-day-8192.jpg';
+import nightDetail from '../assets/earth-night-8192.jpg';
 import moon from '../assets/moon_4096.jpg';
 import skyMap from '../assets/milkyway-2020-4k.jpg';
 import hipparcos from '../assets/hipparcos-v8.json';
@@ -69,7 +71,7 @@ const imports = bindImports(root,{
 });
 if (matchMedia('(min-width:900px)').matches) workspace.selectPanel('targets');
 async function texture(url) { const img = new Image(); img.src = url; await img.decode(); return img; }
-const assets = Promise.all([earth,night,moon,skyMap].map(texture)).then(([earth,night,moon,sky]) => ({earth,night,moon,sky,stars:hipparcos.stars}));
+const assets = Promise.all([earth,night,moon,skyMap].map(texture)).then(([earth,night,moon,sky]) => ({earth,night,earthDetail,nightDetail,moon,sky,stars:hipparcos.stars}));
 
 async function bundled() {
   return bytes(document.getElementById('offline').textContent.trim());

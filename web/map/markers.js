@@ -4,6 +4,7 @@ import { sunlightFraction } from '../solar.js';
 import { diameterOf, AU_KM, assumedGeometricAlbedo } from './photometry.js';
 import { defaultVisibility, needsLabelSignal } from './visibility.js';
 import { apply } from '../frames.js';
+import { labelPriority } from './label-priority.js';
 import { SatelliteHalos, haloExtent } from './satellite-halos.js';
 
 
@@ -21,8 +22,6 @@ export const bodyTags={
   earth:{name:'Earth',color:'#86b6cc',id:Symbol('Earth')},
   moon:{name:'Moon',color:'#afa6d9',id:Symbol('Moon')}
 };
-// Curated identification, independent of translated names and catalog order.
-const notable = new Set(['25544','48274','20580','25867','50463']); // ISS, Tiangong, Hubble, Chandra, Webb
 
 function orbitUpdate(t) {
   const date=Date.parse(t.updated_utc || '');
@@ -49,8 +48,8 @@ export class MapMarkers {
     this.valid = new Uint8Array(this.rows.length);
     this.screen = new Float32Array(this.rows.length * 2);
     this.index = new Map(this.rows.map((t,i) => [t.id,i]));
-    const fame=this.rows.map(t=>Number(notable.has(String(t.norad))));
-    this.byNotability=this.rows.map((_,i)=>i).sort((a,b)=>fame[b]-fame[a] ||
+    const ranks=this.rows.map(labelPriority);
+    this.byNotability=this.rows.map((_,i)=>i).sort((a,b)=>ranks[a]-ranks[b] ||
       (this.rows[a].id<this.rows[b].id ? -1 : this.rows[a].id>this.rows[b].id ? 1 : 0));
     this.updated=this.rows.map(orbitUpdate);
     this.signal=new Float64Array(this.rows.length);

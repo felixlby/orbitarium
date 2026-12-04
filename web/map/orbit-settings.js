@@ -1,0 +1,15 @@
+export const defaultOrbitSettings = Object.freeze({
+  timelineDays:7, trailStyle:'forecast', trailWindow:'auto', pastHours:6, futureHours:6
+});
+
+export function changeOrbitSettings(current, update) {
+  const next={...current,...update};
+  if (![.25,1,7,30,365].includes(next.timelineDays) || !['forecast','solid','dashed'].includes(next.trailStyle) ||
+      !['auto','custom'].includes(next.trailWindow) || ![next.pastHours,next.futureHours].every(h=>Number.isFinite(h) && h>=0 && h<=168))
+    throw new RangeError('Invalid orbit or timeline settings.');
+  return next;
+}
+
+export function trailSpan(target,settings) {
+  return settings.trailWindow==='auto' ? target.span : {past:settings.pastHours*3600,future:settings.futureHours*3600};
+}

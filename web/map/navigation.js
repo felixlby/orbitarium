@@ -1,0 +1,145 @@
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {Matrix3, Quaternion, Raycaster, Sphere, Vector2, Vector3} from 'three';
+
+const worldUp=new Vector3(0,1,0);
+const nearEarthRadius=8; // Geocentric scene units. Includes LEO, navigation and geosynchronous orbits.
+const planetPickRadius=12;
+const duration=780;
+
+export function nearEarthTarget(target,radius) {
+  if (!target) return false;
+  if (target.sat) {
+    const apogee=1+target.sat.satrec.alta;
+    return apogee>=1 && apogee<=nearEarthRadius;
+  }
+  return target.track?.center==='earth' && ['OTHER','LEO','MEO','GEO','NEOCP_GEO'].includes(target.regime) &&
+    radius>0 && radius<=nearEarthRadius;
+}
+
+// A pinch often moves one finger a little earlier than the other. The standard
+// combined dolly/pan interprets that motion as a distance-scaled pivot translation.
+export class MapOrbitControls extends OrbitControls {
+  _handleTouchStartDollyPan(event) {
+    super._handleTouchStartDollyPan(event);
+    this.pinchDistance=this._dollyStart.y;
+    this.pinchCenter=this._panStart.clone();
+    this.pinchMode=null;
+  }
+  _handleTouchMoveDollyPan(event) {
+    const other=this._getSecondPointerPosition(event);
+    if (!this.pinchMode) {
+      const spread=Math.abs(Math.hypot(event.pageX-other.x,event.pageY-other.y)-this.pinchDistance)/2;
+      const travel=Math.hypot((event.pageX+other.x)/2-this.pinchCenter.x,(event.pageY+other.y)/2-this.pinchCenter.y);
+      if (Math.max(spread,travel)<5) return;
+      this.pinchMode=spread>=.85*travel ? 'zoom' : 'pan';
+    }
+    if (this.pinchMode==='zoom' && this.enableZoom) this._handleTouchMoveDolly(event);
+    else if (this.pinchMode==='pan' && this.enablePan) this._handleTouchMovePan(event);
+  }
+}
+
+export class OrbitNavigation {
+  constructor(camera,controls) {
+    this.camera=camera; this.controls=controls;
+    this.ray=new Raycaster(); this.ndc=new Vector2();
+    this.earthSphere=new Sphere(new Vector3(),1);
+    this.moonSphere=new Sphere();
+    this.a=new Vector3(); this.b=new Vector3(); this.up=new Vector3();
+    this.rotation=new Quaternion(); this.stepRotation=new Quaternion();
+    this.reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+    controls.zoomToCursor=false;
+    controls.addEventListener('start',()=>{
+      this.stopInertia();
+      if (this.flight) {
+        this.flight=null;
+        this.onInterrupt?.();
+      }
+    });
+  }
+  stopInertia() {
+    // OrbitControls r170 retains pan and angular deltas between gestures.
+    this.controls._panOffset.set(0,0,0);
+    this.controls._sphericalDelta.set(0,0,0);
+  }
+  applyUp(up) {
+    this.camera.up.copy(up);
+    // r170 only initializes this orbit basis at construction, even if camera.up changes later.
+    this.controls._quat.setFromUnitVectors(up,worldUp);
+    this.controls._quatInverse.copy(this.controls._quat).invert();
+  }
+  tickUp(radial,stamp) {
+    const elapsed=this.stamp==null ? 16 : Math.max(0,stamp-this.stamp);
+    this.stamp=stamp;
+    const desired=radial || worldUp;
+    if (this.camera.up.distanceToSquared(desired)<1e-20) return;
+    const angle=this.camera.up.angleTo(desired);
+    const t=this.reduced?.matches || angle<1e-5 ? 1 : Math.min(1,elapsed*.005/angle);
+    this.rotation.setFromUnitVectors(this.camera.up,desired);
+    this.stepRotation.identity().slerp(this.rotation,t);
+    this.applyUp(this.up.copy(this.camera.up).applyQuaternion(this.stepRotation).normalize());
+  }
+  // Fixed angular response at orbital distances; slower rotation close to a globe surface.
+  sensitivity(earth,moon,moonRadius) {
+    const height=Math.min(this.camera.position.distanceTo(earth)-1,
+      this.camera.position.distanceTo(moon)/moonRadius-1);
+    this.controls.rotateSpeed=.13+.27*Math.max(0,Math.min(1,height));
+  }
+  pick(map,x,y,bodyTags) {
+    const rect=map.canvas.getBoundingClientRect();
+    const localX=x-rect.left, localY=y-rect.top;
+    const id=map.markers?.pick(localX,localY) ?? null;
+    if (!map.bodies || this.camera.position.distanceToSquared(map.bodies.earth.position)<planetPickRadius**2) return id;
+    if (id===bodyTags.earth.id || id===bodyTags.moon.id) return id;
+    if (id) {
+      const i=map.markers.index.get(id);
+      const radius=this.a.fromArray(map.markers.positions,3*i).distanceTo(map.bodies.earth.position);
+      return nearEarthTarget(map.catalog.byId.get(id),radius) ? bodyTags.earth.id : id;
+    }
+    this.ndc.set(2*localX/rect.width-1,1-2*localY/rect.height);
+    this.ray.setFromCamera(this.ndc,this.camera);
+    this.earthSphere.center.copy(map.bodies.earth.position);
+    this.moonSphere.set(map.bodies.moon.position,map.bodies.moonRadius);
+    const earth=this.ray.ray.intersectSphere(this.earthSphere,this.a);
+    const moon=this.ray.ray.intersectSphere(this.moonSphere,this.b);
+    if (moon && (!earth || moon.distanceToSquared(this.camera.position)<earth.distanceToSquared(this.camera.position))) return bodyTags.moon.id;
+    return earth ? bodyTags.earth.id : null;
+  }
+  begin(point,pivotOffset,eyeOffset,minDistance,stamp) {
+    this.stopInertia();
+    this.controls.minDistance=Math.min(minDistance,this.controls.getDistance());
+    this.flight={start:stamp,initialEye:this.camera.position.clone(),initialOffset:this.camera.position.clone().sub(this.controls.target),
+      pivotOffset:pivotOffset.clone(),eyeOffset:eyeOffset.clone(),minDistance};
+    this.advance(point,stamp);
+  }
+  advance(point,stamp) {
+    const f=this.flight;
+    if (!f) return;
+    const t=this.reduced?.matches ? 1 : Math.max(0,Math.min(1,(stamp-f.start)/duration));
+    const ease=t*t*(3-2*t);
+    const endTarget=this.a.copy(point).add(f.pivotOffset);
+    const endEye=this.b.copy(endTarget).add(f.eyeOffset);
+    if (t===1) {
+      this.camera.position.copy(endEye); this.controls.target.copy(endTarget); this.controls.minDistance=f.minDistance; this.flight=null;
+      return;
+    }
+    // Swing around Earth instead of cutting a chord through it when flying to its far side.
+    this.arc(f.initialEye,endEye,ease,this.camera.position);
+    this.arc(f.initialOffset,f.eyeOffset,ease,this.controls.target);
+    this.controls.target.negate().add(this.camera.position);
+  }
+  arc(from,to,t,out) {
+    const r0=from.length(),r1=to.length();
+    if (r0<=0 || r1<=0) return out.lerpVectors(from,to,t);
+    this.rotation.setFromUnitVectors(this.a.copy(from).divideScalar(r0),this.b.copy(to).divideScalar(r1));
+    this.stepRotation.identity().slerp(this.rotation,t);
+    return out.copy(this.a).applyQuaternion(this.stepRotation).multiplyScalar(r0*Math.pow(r1/r0,t));
+  }
+  rotateFrame(oldBasis,newBasis,anchor,returnPose) {
+    const rotation=new Matrix3().set(...newBasis).multiply(new Matrix3().set(...oldBasis).transpose());
+    for (const v of [this.camera.position,this.controls.target,anchor,returnPose?.pivotOffset,returnPose?.eyeOffset,
+      this.flight?.initialEye,this.flight?.initialOffset,this.flight?.pivotOffset,this.flight?.eyeOffset]) v?.applyMatrix3(rotation);
+    this.stopInertia();
+    this.applyUp(this.up.copy(this.camera.up).applyMatrix3(rotation).normalize());
+    this.controls.update();
+  }
+}

@@ -3,7 +3,8 @@ import { bindDirectory } from './directory.js';
 import { defaultVisibility } from './visibility.js';
 import { defaultSkyAppearance } from './catalog-stars.js';
 import { bindYearAxis } from './year-axis.js';
-import { configuration, preference, savePreference } from './preferences.js';
+import { defaultOrbitSettings, changeOrbitSettings } from './orbit-settings.js';
+import { configuration, initialSettings, preference, savePreference } from './preferences.js';
 
 const day = new Intl.DateTimeFormat('en-GB',{weekday:'short',day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'});
 const arrowRates = [2,4,8,16,32,64];
@@ -13,12 +14,14 @@ export function bindWorkspace(root, canvas, getView, settingsApi, onPanel) {
   const all = selector => [...root.querySelectorAll(selector)];
   const workspace = find('.orbit-workspace'), sidebar = find('.orbit-sidebar'), quick = find('.orbit-quick');
   const rail = all('[data-page]'), panels = all('[data-panel-view]');
-  const form = find('.orbit-form'), fields = form.elements, references = all('#references input');
+  const form = find('.orbit-form'), fields = form.elements, references = all('#references input[type="checkbox"]');
   const referenceChoices = preference('references',configuration.references || []);
   for (const input of references) input.checked=Array.isArray(referenceChoices) && referenceChoices.includes(input.value);
   const time = find('[data-clock]'), date = find('[data-date]'), range = find('#map-time'), play = find('[data-play]');
   const rate = find('[data-rate]'), directionButtons = all('[data-direction]');
   const yearAxis = bindYearAxis(find('.orbit-year-axis'),range,seek);
+  let orbitSettings=initialSettings('orbits',defaultOrbitSettings,changeOrbitSettings);
+  yearAxis.setDays(orbitSettings.timelineDays);
   const narrow = matchMedia('(max-width:620px)');
   let displayedSecond, referenceWorld;
   const directory = bindDirectory(root,getView,() => { if (narrow.matches) selectPanel(''); });
@@ -92,9 +95,17 @@ export function bindWorkspace(root, canvas, getView, settingsApi, onPanel) {
   function updateReferences() {
     getView()?.setReferences(references.filter(input => !input.disabled && input.checked).map(input => input.value));
   }
+  function applyOrbitSettings(update) {
+    orbitSettings=changeOrbitSettings(orbitSettings,update);
+    savePreference('orbits',orbitSettings);
+    yearAxis.setDays(orbitSettings.timelineDays);
+    getView()?.setTrailSettings(orbitSettings);
+    syncSettings();
+  }
   function syncSettings() {
     const satellite = settingsApi.getSatelliteVisibility(), sky = settingsApi.getSkyAppearance();
-    for (const [key,value] of Object.entries({...satellite,...sky,...settingsApi.getMapLayers()})) {
+    for (const row of all('[data-trail-hours]')) row.hidden=orbitSettings.trailWindow!=='custom';
+    for (const [key,value] of Object.entries({...satellite,...sky,...settingsApi.getMapLayers(),...orbitSettings})) {
       if (key === 'maxLabels') continue;
       const input = fields[key];
       if (input.type === 'checkbox') input.checked = value;
@@ -129,17 +140,23 @@ export function bindWorkspace(root, canvas, getView, settingsApi, onPanel) {
       return;
     }
     const value = input.type === 'checkbox' ? input.checked : input.type === 'range' || input.type === 'number' ? Number(input.value) : input.value;
-    if (Object.hasOwn(defaultVisibility,name)) settingsApi.setSatelliteVisibility({[name]:value});
+    if (Object.hasOwn(defaultOrbitSettings,name)) {
+      if (input.type!=='number') applyOrbitSettings({[name]:name==='timelineDays' ? Number(value) : value});
+    } else if (Object.hasOwn(defaultVisibility,name)) settingsApi.setSatelliteVisibility({[name]:value});
     else if (Object.hasOwn(defaultSkyAppearance,name)) settingsApi.setSkyAppearance({[name]:value});
     else if (Object.hasOwn(settingsApi.getMapLayers(),name)) settingsApi.setMapLayers({[name]:value});
   });
   form.addEventListener('change',event => {
-    if (event.target.type === 'number') syncSettings();
+    const input=event.target;
+    if (input.type!=='number') return;
+    if (Object.hasOwn(defaultOrbitSettings,input.name) && input.validity.valid && input.value) applyOrbitSettings({[input.name]:Number(input.value)});
+    else syncSettings();
   });
   form.addEventListener('reset',() => requestAnimationFrame(() => {
     settingsApi.setSatelliteVisibility({...defaultVisibility,...configuration.visibility});
     settingsApi.setSkyAppearance({...defaultSkyAppearance,...configuration.sky});
     settingsApi.setMapLayers({borders:false,placeNames:false,constellations:false,...configuration.layers});
+    applyOrbitSettings({...defaultOrbitSettings,...configuration.orbits});
     for (const input of references) input.checked=(configuration.references || []).includes(input.value);
     savePreference('references',references.filter(field=>field.checked).map(field=>field.value));
     updateReferences();
@@ -175,9 +192,19 @@ export function bindWorkspace(root, canvas, getView, settingsApi, onPanel) {
     yearAxis.update(ms);
     directory.updateInspector();
   }
-  function seek(ms) {
+  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+  function animateTimeJump(before,after) {
+    if (reducedMotion.matches || Math.abs(after-before)<1000) return;
+    // Commit the astronomical epoch once; the visual transition never evaluates intervening orbits.
+    const options={duration:200,easing:'ease-out'};
+    canvas.animate([{opacity:.65},{opacity:1}],options);
+    find('.orbit-clock').animate([{opacity:.45,transform:'translateX('+Math.sign(after-before)*8+'px)'},{opacity:1,transform:'none'}],options);
+    find('.orbit-year-axis').animate([{opacity:.35},{opacity:1}],options);
+  }
+  function seek(ms,jump=false) {
     const view = getView();
     if (!view) return;
+    if (jump) animateTimeJump(view.timeAt(),ms);
     view.seek(ms);
     view.setPlayback(0,Number(rate.value),ms);
     updatePlayback();
@@ -202,13 +229,18 @@ export function bindWorkspace(root, canvas, getView, settingsApi, onPanel) {
   });
   play.addEventListener('click',() => setPlayback(getView()?.direction ? 0 : lastDirection));
   rate.addEventListener('change',() => setPlayback(getView()?.direction ?? 0));
-  range.addEventListener('input',() => { if (referenceWorld) seek(Number(range.value)*1000); });
+  range.addEventListener('input',() => {
+    if (!referenceWorld) return;
+    const epoch=Number(range.value)*1000;
+    seek(epoch,Math.abs(epoch-getView().timeAt())>60000);
+  });
   find('[data-reset-time]').addEventListener('click',() => {
     const view = getView();
     if (!view || !referenceWorld) return;
     const epoch = Date.now();
     rate.value = '1';
     lastDirection = 1;
+    animateTimeJump(view.timeAt(),epoch);
     view.seek(epoch);
     view.setPlayback(1,1,epoch);
     updatePlayback();
@@ -226,6 +258,7 @@ export function bindWorkspace(root, canvas, getView, settingsApi, onPanel) {
       range.max = Math.floor(referenceWorld.t1/1000);
       range.disabled = false;
       yearAxis.setWindow(referenceWorld.t0,referenceWorld.t1);
+      getView().setTrailSettings(orbitSettings);
       displayedSecond = undefined;
       for (const input of references) {
         input.disabled = input.value !== 'geo' && !getView().referenceTargets[input.value];

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { orbitCoverage } from '../orbits/catalog.js';
+import { defaultOrbitSettings, trailSpan } from './orbit-settings.js';
 
 // Build large selections in batches. The display thread yields between sample
 // blocks; all positions still come from the same propagator as individual trails.
@@ -11,18 +12,26 @@ export class PinnedTrails {
     this.meshes=[];
     this.color=new THREE.Color();
     this.clock={value:0};
+    this.settings=defaultOrbitSettings;
+    this.dashMode={value:0};
     this.focalPixels={value:1};
     this.material=new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:0.62,depthWrite:false});
     this.material.onBeforeCompile = shader=>{
       shader.uniforms.playhead=this.clock;
+      shader.uniforms.dashMode=this.dashMode;
       shader.uniforms.focalPixels=this.focalPixels;
       shader.vertexShader='uniform float focalPixels; attribute vec2 visibleTimes; attribute float sampleTime, pathDistance; varying vec2 vBounds; varying float vSample, vDistance, vPixel;\n'+
         shader.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\nvBounds=visibleTimes; vSample=sampleTime; vDistance=pathDistance; vPixel=gl_Position.w/focalPixels;');
-      shader.fragmentShader='uniform float playhead; varying vec2 vBounds; varying float vSample, vDistance, vPixel;\n'+
+      shader.fragmentShader='uniform float dashMode, playhead; varying vec2 vBounds; varying float vSample, vDistance, vPixel;\n'+
         shader.fragmentShader.replace('#include <clipping_planes_fragment>',
           '#include <clipping_planes_fragment>\nfloat pixel=max(vPixel,1e-9);\n'+
-          'if(playhead<vBounds.x || playhead>vBounds.y || (vSample>playhead && mod(vDistance,10.0*pixel)>6.0*pixel)) discard;');
+          'if(playhead<vBounds.x || playhead>vBounds.y || ((dashMode>1.5 || (dashMode<0.5 && vSample>playhead)) && mod(vDistance,10.0*pixel)>6.0*pixel)) discard;');
     };
+  }
+  configure(settings) {
+    this.settings=settings;
+    this.dashMode.value=['forecast','solid','dashed'].indexOf(settings.trailStyle);
+    this.reset();
   }
   set(targets) { this.targets=targets; this.reset(); }
   reset() {
@@ -31,11 +40,13 @@ export class PinnedTrails {
   }
   *build(catalog,time,index) {
     const points=[], colors=[], bounds=[], samples=[], distances=[];
+    const maxTurns=Math.max(1,Math.floor(20000/this.targets.length));
     for (const target of this.targets.slice(index*batchSize,(index+1)*batchSize)) {
       if (target.hidden) continue;
       const coverage=orbitCoverage(target,time);
       if (coverage.kind==='none' || !catalog.stateAt(target,time,catalog.state)) continue;
-      const runs=yield* catalog.trailSteps(target,time,0,{batch:true});
+      const span=trailSpan(target,this.settings);
+      const runs=yield* catalog.trailSteps(target,time,0,{batch:true,span,maxTurns});
       const arc=coverage.segment;
       const r=this.color.set(target.color);
       for (const run of runs) {
@@ -50,8 +61,8 @@ export class PinnedTrails {
             points.push(run.points[3*v],run.points[3*v+1],run.points[3*v+2]);
             colors.push(r.r,r.g,r.b);
             samples.push(t);
-            bounds.push(Math.max(t-target.span.future,arc ? (arc.t0_ms-this.epoch)/1000 : -1e15),
-              Math.min(t+target.span.past,arc ? (arc.t1_ms-this.epoch)/1000 : 1e15));
+            bounds.push(Math.max(t-span.future,arc ? (arc.t0_ms-this.epoch)/1000 : -1e15),
+              Math.min(t+span.past,arc ? (arc.t1_ms-this.epoch)/1000 : 1e15));
           }
         }
       }

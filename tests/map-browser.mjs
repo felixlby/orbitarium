@@ -91,7 +91,7 @@ try {
     window.mapLabels = {}; window.mapCenters = {}; window.mapLines = 0; window.mapBatches = 0; window.mapPoints = 0;
     canvas.clearRect = function(...args){ if (this.canvas.id==='labels') {window.mapLabels={}; window.mapRings=[]; window.mapLines=0; window.mapBatches=0;} return clear.apply(this,args); };
     canvas.fillText = function(name,x,y,...rest){
-      if (this.canvas.classList.contains('orbit-year-axis') && name==='Nov') window.novemberX=x;
+      if (this.canvas.classList.contains('orbit-year-axis')) (window.axisTicks ||= {})[name]=x;
       if(this.canvas.id==='labels') {
         window.mapLabels[name]=[x+3,y-4];
         window.mapCenters[name]=window.mapRings.at(-1);
@@ -141,7 +141,7 @@ try {
     const opening = await settingsPanel.getAttribute('aria-expanded') !== 'true';
     await settingsPanel.click();
     if (opening && await page.locator('#references').isHidden()) {
-      await page.getByRole('button',{name:'Reference orbits',exact:true}).click();
+      await page.getByRole('button',{name:'Orbits & time',exact:true}).click();
     }
   }
   const defaults=await page.evaluate(()=>window.Orbitarium.getSatelliteVisibility());
@@ -156,6 +156,21 @@ try {
   await page.evaluate(()=>window.Orbitarium.setSatelliteVisibility({maxLabels:100,minLabelSignal:0,labelSort:'updated'}));
   await toggleReferences();
   const reference=key=>page.locator('#references input[value="'+key+'"]');
+  const timelineWidth=page.getByLabel('Timeline width');
+  assert.equal(await timelineWidth.inputValue(),'7');
+  await timelineWidth.selectOption('1');
+  await page.getByLabel('Orbit line style').selectOption('dashed');
+  await page.getByLabel('Orbit time window').selectOption('custom');
+  await page.locator('[name="pastHours"]').fill('1.5');
+  await page.locator('[name="pastHours"]').press('Tab');
+  await page.reload(); await ready();
+  await toggleReferences();
+  assert.equal(await timelineWidth.inputValue(),'1');
+  assert.equal(await page.locator('[name="trailStyle"]').inputValue(),'dashed');
+  assert.equal(await page.locator('[name="pastHours"]').inputValue(),'1.5');
+  await timelineWidth.selectOption('7');
+  await page.getByLabel('Orbit line style').selectOption('forecast');
+  await page.getByLabel('Orbit time window').selectOption('auto');
   await reference('geo').check();
   await page.waitForFunction(()=>window.mapLines===1);
   for (const [index,key] of ['moon','iss','css'].entries()) {
@@ -233,6 +248,7 @@ try {
     const [x,y] = await page.evaluate(n=>window.mapLabels[n],name); await page.mouse.move(x,y);
   }
   for (const name of ['probe-catalog','probe-horizons','probe-sscweb','probe-request']) {
+    if (name==='probe-catalog') assert.equal(await page.evaluate(()=>window.mapCenters['probe-catalog'].color),'#ffffff');
     await point(name); await page.waitForFunction(()=>window.mapLines===2);
     await page.mouse.down(); await page.mouse.up();
     assert.equal(await page.locator('#map').getAttribute('aria-label'),'Orbit map · '+name);
@@ -295,16 +311,24 @@ try {
   await page.waitForFunction(()=>!window.mapLabels['probe-request'] && window.mapLines===0);
   await button('Show probe-request').click();
   await page.waitForFunction(()=>window.mapCenters['probe-request']?.color==='#e8be79' && window.mapLines===2);
+  await button('Collapse Inspector').click();
+  assert.equal(await page.locator('#orbit-inspector-details').isVisible(),false);
+  assert.equal(await page.locator('#map').getAttribute('aria-label'),'Orbit map · probe-request');
+  assert.equal(await page.locator('#orbit-preview-inspector').innerText(),'probe-request');
+  await button('Expand Inspector').click();
+  assert.equal(await page.locator('[data-target-name]').innerText(),'probe-request');
   await button('Use group color').click();
   await page.waitForFunction(()=>window.mapCenters['probe-request']?.color!=='#e8be79');
   await button('Close Inspector').click();
   await button('Close Targets').click();
   const ring=await slider.boundingBox(), center=ring.x+ring.width/2;
-  const prior=await slider.inputValue(), monthX=await page.evaluate(()=>window.novemberX);
+  const prior=Number(await slider.inputValue());
+  assert.ok(ring.width<=410 && ring.height<=30,'compact timeline controls');
   await page.mouse.move(center,ring.y+ring.height-19);
   await page.mouse.down(); await page.mouse.move(center-16,ring.y+ring.height-19,{steps:4}); await page.mouse.up();
-  assert.ok(Number(await slider.inputValue())>Number(prior));
-  assert.notEqual(await page.evaluate(()=>window.novemberX),monthX);
+  const delta=Number(await slider.inputValue())-prior;
+  assert.ok(Math.abs(delta-16*7*86400/(ring.width-26))<5,'drag distance follows the seven-day visible window');
+  assert.ok(await page.evaluate(()=>Object.keys(window.axisTicks).some(label=>/^\d+ \w{3}$/.test(label))));
   assert.ok(Math.abs(ring.x+await page.evaluate(()=>window.playheadX)-await page.evaluate(()=>innerWidth/2))<1);
   const clock = page.locator('[data-clock]');
   await slider.fill(String(t/1000));

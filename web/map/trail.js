@@ -12,10 +12,11 @@ function bound(times,t,afterEqual=false) {
 }
 
 export class MapTrail extends THREE.Line {
-  constructor({points,times,future},color,anchor) {
+  constructor({points,times,future},color,anchor,pattern='forecast') {
     const geometry = new THREE.BufferGeometry();
     const style = {color,transparent:true,opacity:.94,depthWrite:false};
-    super(geometry,future ? new THREE.LineDashedMaterial(style) : new THREE.LineBasicMaterial(style));
+    const dashed=pattern==='dashed' || (pattern==='forecast' && future);
+    super(geometry,dashed ? new THREE.LineDashedMaterial(style) : new THREE.LineBasicMaterial(style));
     this.position.copy(anchor);
     this.frustumCulled=false;
     this.times=times; this.future=future;
@@ -23,7 +24,7 @@ export class MapTrail extends THREE.Line {
     this.vertices=new THREE.Float32BufferAttribute(this.samples,3).setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute('position',this.vertices);
     this.edges=[];
-    if (future) {
+    if (dashed) {
       this.computeLineDistances();
       this.distances=this.geometry.attributes.lineDistance;
       this.originalDistances=this.distances.array.slice();
@@ -50,7 +51,7 @@ export class MapTrail extends THREE.Line {
         this.vertices.array[3*i+k]=atHead ? head.getComponent(k)-this.position.getComponent(k) : a+(b-a)*u;
       }
       this.vertices.addUpdateRange(3*i,3);
-      if (this.future) {
+      if (this.distances) {
         const d=this.originalDistances;
         this.distances.setX(i,d[left]+(d[right]-d[left])*u);
         this.distances.addUpdateRange(i,1);
@@ -62,7 +63,7 @@ export class MapTrail extends THREE.Line {
     this.edges[0]=first; this.edges[1]=end;
     this.vertices.needsUpdate=true;
     this.geometry.setDrawRange(first,end-first+1);
-    if (this.future) {
+    if (this.distances) {
       this.distances.needsUpdate=true;
       this.phase.value=this.distances.getX(first);
       this.material.dashSize=6*pixel; this.material.gapSize=4*pixel;

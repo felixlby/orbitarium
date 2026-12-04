@@ -65,7 +65,8 @@ export class OrbitCatalog {
     this.targets = pack.targets.map(target => ({...target}));
     this.byId = new Map(this.targets.map(t => [t.id, t]));
     for (const t of this.targets) {
-      t.color = (this.world.regimes.get(t.regime) || this.world.regimes.get('OTHER')).color;
+      const cislunar=t.source==='catalog' || /^(?:EM_|LUNAR_ORBIT$|CISLUNAR_HEO$|TRANSLUNAR$)/.test(t.regime);
+      t.color = cislunar ? '#ffffff' : (this.world.regimes.get(t.regime) || this.world.regimes.get('OTHER')).color;
       t.span = t.sat ? { past: t.sat.periodMinutes*60, future: t.sat.periodMinutes*60 } : defaultTrail(t, this.world.window_s);
     }
     this.state = new Float64Array(6);
@@ -92,15 +93,15 @@ export class OrbitCatalog {
     return step.value;
   }
 
-  *trailSteps(target, now, lookaheadMs, {batch = false} = {}) {
+  *trailSteps(target, now, lookaheadMs, {batch = false, span = target.span, maxTurns = Infinity} = {}) {
     const { frame, frames } = this.world;
     const basis = new Float64Array(9), rotation = new Float64Array(9);
     const runs = [];
     const sections = target.track?.segments || (target.sat ? [{t0_ms:this.world.t0, t1_ms:this.world.t1,
       step_s:target.sat.periodMinutes*60/320}] : []);
     for (const future of [false, true]) {
-      const from = Math.max(this.world.t0, future ? now : now - 1000 * target.span.past);
-      const to = Math.min(this.world.t1, future ? now + 1000 * target.span.future + lookaheadMs : now + lookaheadMs);
+      const from = Math.max(this.world.t0, future ? now : now - 1000 * span.past);
+      const to = Math.min(this.world.t1, future ? now + 1000 * span.future + lookaheadMs : now + lookaheadMs);
       for (const seg of sections) {
         const start = Math.max(from, seg.t0_ms), stop = Math.min(to, seg.t1_ms);
         if (stop <= start) continue;
@@ -122,7 +123,10 @@ export class OrbitCatalog {
           continue;
         }
         const maxSamples = batch ? 48 : 2048;
-        const step = Math.max(seg.step_s*500,(target.span[future?'future':'past']*1000+lookaheadMs)/maxSamples);
+        // Long custom windows may cover many revolutions. Sample every revolution to avoid aliasing loops into chords.
+        const periodMs=target.sat.periodMinutes*60000;
+        const budgetStep=(span[future?'future':'past']*1000+lookaheadMs)/maxSamples;
+        const step = Math.max(seg.step_s*500,Math.min(budgetStep,periodMs/(batch ? 48 : 160)));
         let points = [], times = [];
         const append = t => {
           const index = points.length;
@@ -137,14 +141,23 @@ export class OrbitCatalog {
           if (times.length>=2) runs.push({points,times,future});
           points=[]; times=[];
         };
-        append(start);
-        for (let k=Math.floor((start-seg.t0_ms)/step)+1; seg.t0_ms+k*step<stop; k++) {
-          append(seg.t0_ms+k*step);
-          if (k%16 === 0) yield;
+        // A large group can contain millions of repeated revolutions. Spread real
+        // arcs across its requested window and never connect across omitted time.
+        const duration=stop-start, sampled=Math.min(duration,maxTurns*periodMs);
+        const pieces=sampled<duration ? Math.min(4,maxTurns+1) : 1;
+        const length=sampled/pieces;
+        for (let i=0;i<pieces;i++) {
+          const a=pieces===1 ? start : start+(duration-length)*i/(pieces-1);
+          const b=i===pieces-1 ? stop : a+length;
+          append(a);
+          for (let k=Math.floor((a-seg.t0_ms)/step)+1; seg.t0_ms+k*step<b; k++) {
+            append(seg.t0_ms+k*step);
+            if (k%16 === 0) yield;
+          }
+          append(b);
+          flush();
+          yield;
         }
-        append(stop);
-        flush();
-        yield;
       }
     }
     return runs;
