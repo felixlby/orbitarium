@@ -2,7 +2,7 @@
   <defs>
     <mask id="crossing" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
       <rect width="64" height="64" fill="white"/>
-      <path d="M5.2 31.6C5.2 37.1 17.8 41.1 32 41.1S57.7 37.2 58.8 31.6" fill="none" stroke="black" stroke-width="6.4"/>
+      <path pathLength="1" d="M5.2 31.6C5.2 37.1 17.8 41.1 32 41.1S57.7 37.2 58.8 31.6" fill="none" stroke="black" stroke-width="6.4"/>
     </mask>
   </defs>
   <g transform="rotate(-34 32 32)">

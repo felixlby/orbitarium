@@ -2,6 +2,7 @@
 // CSS order: the template's shell rules, web/theme.css (colour tokens), then the lane sheets web/css/*.css by name.
 // Data stay in classic-script sidecars loaded by relative <script src="<data>/...">; nothing is copied from --data.
 //   node scripts/build_inspector.mjs [--data dist/data] [--out dist/inspector.html]
+import { brandAssets } from '../src/package/branding.mjs';
 import { browserBundle } from '../src/package/browser-bundle.mjs';
 import { readFile, readdir, writeFile, mkdir, access } from 'node:fs/promises';
 import path from 'node:path';
@@ -46,8 +47,9 @@ if (catalogInput) {
   await mkdir(path.dirname(out), { recursive: true });
   await writeFile(catalogSidecar, 'CLE.register("leoCatalog",' + JSON.stringify(JSON.stringify(records)) + ');');
 }
+const {favicon,startup} = await brandAssets();
 const fields = {
-  ORBITARIUM_ICON: 'data:image/svg+xml;base64,' + (await read('web/assets/orbitarium.svg')).toString('base64'),
+  ORBITARIUM_ICON:favicon, STARTUP:startup,
   HAS_LEO_CATALOG: await access(catalogSidecar).then(() => 'true', () => 'false'),
   SPEEDS: SPEEDS.map(([v, text]) => `<option value="${v}"${v === 3600 ? ' selected' : ''}>${text}</option>`).join(''),
   WINDOW_S: '2592000', ABOUT: about, DATA_BASE: dataBase, DATA_BASE_JSON: JSON.stringify(dataBase),

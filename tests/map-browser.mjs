@@ -117,7 +117,10 @@ try {
   });
   const afterPackage = Date.parse(core.meta.window.stop_utc) + 5*86400000;
   await page.clock.setSystemTime(new Date(afterPackage));
-  const ready = () => page.waitForFunction(()=>document.querySelector('#status').hidden && Object.keys(window.mapLabels).length);
+  async function ready() {
+    await page.waitForFunction(()=>document.querySelector('#status').hidden && Object.keys(window.mapLabels).length);
+    await page.locator('#orbit-intro').waitFor({state:'hidden'});
+  }
   await page.goto('http://127.0.0.1:'+server.address().port+'/site/index.html'); await ready();
   const displayed = Date.parse(await page.locator('[data-clock]').getAttribute('datetime'));
   assert.ok(displayed >= afterPackage && displayed < afterPackage + 60000,'opening an old package starts at wall time');
