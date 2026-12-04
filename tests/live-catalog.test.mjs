@@ -27,14 +27,14 @@ test('each opening rechecks upstream, accepts newer epochs, and isolates unavail
     const head=line.slice(0,18)+epoch+line.slice(32,68);
     return head+[...head].reduce((n,c)=>n+(c==='-'?1:Number(c)||0),0)%10;
   }
-  let epoch='27001.12345678', outage=false, denyAssets=false;
+  let epoch='27001.12345678', outage=false, denyAssets=false, denyCislunar=false;
   const attempts=[];
   t.mock.method(globalThis,'fetch',async (url,opts)=>{
     const {hostname,pathname}=new URL(url);
     assert.equal(opts.cache,'no-cache');
     attempts.push(pathname);
     if (hostname==='release.test') return denyAssets ? new Response('',{status:404}) : new Response(await readFile(path.join(folder,pathname)));
-    if (hostname==='exoplanet5.github.io') return new Response(await readFile(path.join('dist/data',path.basename(pathname))));
+    if (hostname==='exoplanet5.github.io') return denyCislunar ? new Response('',{status:503}) : new Response(await readFile(path.join('dist/data',path.basename(pathname))));
     if (outage) return new Response('',{status:403});
     if (pathname.endsWith('jsonDir.php')) return Response.json([]);
     if (hostname==='celestrak.org') return Response.json([{OBJECT_NAME:'Six-digit test',NORAD_CAT_ID:123456,
@@ -56,6 +56,12 @@ test('each opening rechecks upstream, accepts newer epochs, and isolates unavail
   assert.ok(next.pack.targets.some(r=>r.source==='catalog' && r.track));
   assert.ok(attempts.includes('/cislunar-eye/data/core.js'),'full online catalog works without the release files');
   assert.equal(attempts.filter(p=>p.endsWith('/manifest.js')).length,2);
+  denyCislunar=true;
+  const partialContext=await loadLiveCatalog({...backup,previewCore:JSON.parse(Buffer.from(raw['context.json']))},
+    {assetBase:'https://release.test/'});
+  assert.equal(sat(partialContext).tle1,epochLine(epoch),'reachable satellite feeds still update when both lunar catalogs are offline');
+  assert.match(partialContext.source,/Published Earth–Moon context/);
+  denyCislunar=false;
   denyAssets=false; epoch='22001.12345678';
   assert.equal(sat(await open()).tle1,line,'an older live epoch cannot replace a newer backup');
   outage=true;

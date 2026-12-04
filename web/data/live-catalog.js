@@ -144,7 +144,7 @@ export async function loadLiveCatalog(backup, {assetBase, progress=()=>{},seed})
   const json = async ref=>JSON.parse(new TextDecoder().decode(await asset(ref)));
   progress('Checking Cislunar Eye, KeepTrack and CelesTrak…');
   const metadata=download(new URL('catalog-meta.json',assetBase),12000)
-    .then(r=>r.json()).catch(()=>null);
+    .then(r=>r.json()).catch(()=>seed?.mirror || null);
   const mirrorFeed=attempt('Public OMM mirror',async()=>{
     const meta=await metadata;
     if (!/^[0-9a-f]{64}$/.test(meta?.sha256)) throw new Error('No mirror edition');
@@ -243,7 +243,11 @@ export async function loadLiveCatalog(backup, {assetBase, progress=()=>{},seed})
     if (!row.track && sat.origin==='Packaged TLE') used.add(row.id);
     rows.set(row.id,row);
   }
-  const context = (newerBackup && baseline) || online || baseline || local;
+  let context=(newerBackup && baseline) || online || baseline || local;
+  if (!context && backup.previewCore) {
+    context={core:backup.previewCore};
+    sources.push('Published Earth–Moon context');
+  }
   if (!context) throw new Error('Could not load the Earth–Moon context. '+notes.join(' · '));
   if (used.size) { dates.push(Date.parse(backup.updated)); notes.push('Backup snapshot · '+backup.updated); }
   if (baseline && !online) dates.push(Date.parse(backup.built));

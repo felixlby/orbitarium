@@ -83,7 +83,7 @@ async function openHostedMap(backup,install,onDataStatus) {
   progress('Updating satellite catalog…');
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   try {
-    const [result,full]=await Promise.all([openStaticCatalog(backup,progress,{targets:initial.targets,updated:seed.updated}),
+    const [result,full]=await Promise.all([openStaticCatalog(backup,progress,{targets:initial.targets,updated:seed.updated,mirror:seed.mirror}),
       expanded || extend().then(()=>true,()=>false)]);
     await install(result.pack,true,undefined,true);
     if (!full) result.details+='\nExtended time range unavailable on this connection.';

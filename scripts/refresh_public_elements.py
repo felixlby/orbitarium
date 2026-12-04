@@ -96,14 +96,14 @@ def refresh(folder):
     meta = {"sha256":hashlib.sha256(packed).hexdigest(),"sources":stamps,"count":len(records)}
     meta["updated"] = previous_update if previous_update and previous_hash == meta["sha256"] else datetime.now(timezone.utc).isoformat(timespec="seconds")
     (folder/"catalog-meta.json").write_text(json.dumps(meta),encoding="utf8")
-    write_starter(folder,records,meta['updated'])
+    write_starter(folder,records,meta)
     print(meta,flush=True)
 
 
-def write_starter(folder,records,updated):
+def write_starter(folder,records,meta):
     # Put a few freshly mirrored objects in the first frame, even if upstreams later time out.
     starter = {"records":[records[n] for n in (25544,48274,20580,43013,25338,41866) if n in records],
-               "updated":updated}
+               "updated":meta.get("updated"),"mirror":meta}
     index = folder/"index.html"
     if index.exists():
         html = index.read_text(encoding="utf8")

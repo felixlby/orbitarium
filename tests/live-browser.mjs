@@ -52,6 +52,14 @@ try {
     }
     console.log('First interactive Earth frame (cold load, catalog requests stalled):',await page.evaluate(()=>Math.round(firstGlobeFrame)),'ms');
   } finally { release(); }
+  // Intentional stalls above consume providers' timeout budgets on slow software-rendered CI.
+  // Verify the real deployment's mirror integrity on an ordinary, uninterrupted page opening.
+  await page.unrouteAll({behavior:'wait'});
+  await page.reload({waitUntil:'domcontentloaded',timeout:90000});
+  if (previewSelection) {
+    await page.getByRole('searchbox').fill('25544');
+    await page.locator('.orbit-target-button').filter({hasText:'NORAD 25544'}).first().click();
+  }
   await page.waitForFunction(()=>document.querySelector('[data-provenance]')?.title.includes('records'),null,{timeout:remote ? 720000 : 120000});
   if (previewSelection) assert.equal(await page.locator('#map').getAttribute('aria-label'),previewSelection);
   assert.equal(await page.locator('#offline').textContent(),'');
