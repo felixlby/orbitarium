@@ -5,11 +5,11 @@ import {build} from 'esbuild';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const {outputFiles}=await build({stdin:{resolveDir:root,contents:
-  "export * from './web/map/navigation.js'; export {OrbitMap} from './web/map/view.js'; export {bodyTags} from './web/map/markers.js'; export {PerspectiveCamera,Vector2,Vector3} from 'three';"},
+  "export * from './web/map/navigation.js'; export {OrbitMap} from './web/map/view.js'; export {MapMarkers,bodyTags} from './web/map/markers.js'; export {PerspectiveCamera,Vector2,Vector3} from 'three';"},
   bundle:true,write:false,format:'esm',alias:{
     'three/addons':root+'/web/vendor/three/addons',
     three:root+'/web/vendor/three/three.module.min.js'}});
-const {OrbitNavigation,MapOrbitControls,nearEarthTarget,OrbitMap,bodyTags,PerspectiveCamera,Vector2,Vector3}=
+const {OrbitNavigation,MapOrbitControls,nearEarthTarget,OrbitMap,MapMarkers,bodyTags,PerspectiveCamera,Vector2,Vector3}=
   await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'));
 const v=(x=0,y=0,z=0)=>new Vector3(x,y,z);
 function setup() {
@@ -54,7 +54,10 @@ test('radial up, restored scene up and a reference-frame change preserve the geo
   close(controls.target,v(-pivot.y,pivot.x,pivot.z));
   close(camera.position,v(-eye.y,eye.x,eye.z)); close(anchor,v(-2,4,0));
   for (let t=1000;t<2000;t+=16) {nav.tickUp(null,t); controls.update();}
-  close(camera.up,y);
+  close(camera.up,v(-1,0,0));
+  nav.applyUp(v(0,0,1));
+  nav.tickUp(null,2016);
+  close(camera.up,v(0,0,1));
   assert.ok(Math.abs(controls.getDistance()-range)<1e-9);
 });
 
@@ -97,7 +100,7 @@ test('ordinary selection changes gravity; explicit tracking and deselection fly 
   view.select(null);
   const returned=nav.flight.start+1200;
   view.updateNavigation(returned,true); controls.update();
-  view.updateNavigation(Math.max(arrival,returned)+2000,true); controls.update();
+  for (let t=Math.max(arrival,returned)+16;t<Math.max(arrival,returned)+2000;t+=16) { view.updateNavigation(t,true); controls.update(); }
   assert.equal(view.following,bodyTags.earth.id);
   close(camera.up,v(0,1,0)); close(controls.target,originalPivot); close(camera.position,originalEye);
   assert.equal(controls.minDistance,1.04);
@@ -109,6 +112,9 @@ test('distant picking groups Earth satellites while keeping the Moon and outer t
   assert.ok(nearEarthTarget(near,6.6));
   assert.equal(nearEarthTarget(deep,1.2),false);
   assert.equal(nearEarthTarget({regime:'TRANSLUNAR',track:{center:'earth'}},1.2),false);
+  const sampled={regime:'OTHER',track:{center:'earth',segments:[{rv:[6800,0,0,0,0,0,220000,0,0,0,0,0]}]}};
+  assert.equal(nearEarthTarget(sampled,1.1),false);
+  assert.equal(nearEarthTarget({regime:'NEOCP_GEO',track:{center:'earth'}},1.2),false);
   let hovered='near';
   const map={canvas:{getBoundingClientRect:()=>({left:20,top:10,width:200,height:200})},
     catalog:{byId:new Map([['near',near],['deep',deep]])},
@@ -117,9 +123,14 @@ test('distant picking groups Earth satellites while keeping the Moon and outer t
   assert.equal(nav.pick(map,120,110,tags),'near');
   camera.position.set(0,0,20); camera.lookAt(0,0,0); camera.updateMatrixWorld();
   assert.equal(nav.pick(map,120,110,tags),tags.earth.id);
+  assert.equal(nav.pick(map,140,110,tags),'near','a satellite outside Earth’s limb stays selectable at distance');
   hovered='deep'; assert.equal(nav.pick(map,120,110,tags),'deep');
   hovered=null; assert.equal(nav.pick(map,120,110,tags),tags.earth.id);
   assert.equal(nav.pick(map,20,10,tags),null);
   map.bodies.moon.position.set(0,0,10);
   assert.equal(nav.pick(map,120,110,tags),tags.moon.id);
+  const markers={rects:[{id:bodyTags.earth.id,left:14,right:42,top:10,bottom:24}],
+    pickCount:1,pickOrder:[0],screen:[24,15],rows:[{id:'near'}]};
+  assert.equal(MapMarkers.prototype.pick.call(markers,24,15),'near');
+  assert.equal(MapMarkers.prototype.pick.call(markers,37,16),null);
 });

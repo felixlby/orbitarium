@@ -93,12 +93,23 @@ export class OrbitMap {
       if (down && e.button===0 && down.pointer===e.pointerId && Math.hypot(e.clientX-down.x,e.clientY-down.y)<5) {
         // A rolling gravity frame may shift the label between the two pointer events.
         const repeat=lastClick && e.timeStamp-lastClick.stamp<500 && Math.hypot(e.clientX-lastClick.x,e.clientY-lastClick.y)<4;
-        const id=repeat ? lastClick.id : down.id;
+        const released=hit(e);
+        const earth=bodyTags.earth.id;
+        let id=down.id;
+        if (released===earth || down.id===earth) id=released;
+        else if (repeat && lastClick.id!==earth) id=lastClick.id;
         lastClick={id,x:e.clientX,y:e.clientY,stamp:e.timeStamp};
         clicked=id;
-        const site=e.button===0 && this.onEarthSite && (this.pickingSite || !id) && earthSiteAt(this,e);
-        if (site) { clicked=null; lastClick=null; this.onEarthSite(site); }
-        else if (id===bodyTags.earth.id || id===bodyTags.moon.id) this.focus(id);
+        const site=this.onEarthSite && (this.pickingSite || (id===earth && !this.navigation.distantFromEarth(this.bodies.earth))) && earthSiteAt(this,e);
+        if (site) {
+          if (this.pickingSite) { clicked=null; lastClick=null; }
+          this.onEarthSite(site);
+        } else if (id===earth) {
+          this.select(null,false);
+          this.returnPose=this.following=this.navigation.flight=null;
+          this.canvas.setAttribute('aria-label','Orbit map · Earth');
+          this.onBodyFocus?.('earth');
+        } else if (id===bodyTags.moon.id) this.focus(id);
         else this.select(id);
       }
       down = null;
@@ -146,7 +157,7 @@ export class OrbitMap {
       if (this.returnPose && !previousTarget) this.releaseFollow();
       return;
     }
-    this.navigation.flight=this.returnPose=null;
+    this.navigation.flight=this.returnPose=this.navigation.freeUp=null;
     this.navigation.stopInertia();
     this.navigation.applyUp(new THREE.Vector3(0,1,0));
     this.controls.target.set(0,0,0);
@@ -319,7 +330,7 @@ export class OrbitMap {
     if (selected && this.markers.valid[j]) {
       const up=this.gravityUp.fromArray(this.markers.positions,3*j).sub(this.bodies.earth.position);
       if (nearEarthTarget(selected,up.length())) radial=up.normalize();
-    } else if (selected && this.markerTime==null) {
+    } else if (selected && this.navigation.freeUp && this.markerTime==null) {
       // Hold the current roll while a scrubbed epoch is waiting for its worker.
       radial=this.camera.up;
     }

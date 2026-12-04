@@ -1,10 +1,13 @@
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {Matrix3, Quaternion, Raycaster, Sphere, Vector2, Vector3} from 'three';
 
+import {RE_KM} from '../states.js';
+
 const worldUp=new Vector3(0,1,0);
 const nearEarthRadius=8; // Geocentric scene units. Includes LEO, navigation and geosynchronous orbits.
 const planetPickRadius=12;
 const duration=780;
+const nearEarthTracks=new WeakMap();
 
 export function nearEarthTarget(target,radius) {
   if (!target) return false;
@@ -12,8 +15,22 @@ export function nearEarthTarget(target,radius) {
     const apogee=1+target.sat.satrec.alta;
     return apogee>=1 && apogee<=nearEarthRadius;
   }
-  return target.track?.center==='earth' && ['OTHER','LEO','MEO','GEO','NEOCP_GEO'].includes(target.regime) &&
-    radius>0 && radius<=nearEarthRadius;
+  const track=target.track;
+  if (track?.center!=='earth' || !(radius>0 && radius<=nearEarthRadius)) return false;
+  if (['LEO','MEO','GEO'].includes(target.regime)) return true;
+  if (target.regime!=='OTHER') return false;
+  // A deep-space trajectory can pass close to Earth. Inspect the whole available arc once.
+  if (!nearEarthTracks.has(track)) {
+    const bound=(nearEarthRadius*RE_KM)**2;
+    const confined=track.segments?.length>0 && track.segments.every(({rv})=>{
+      for (let i=0;i<rv.length;i+=6) {
+        if (rv[i]**2+rv[i+1]**2+rv[i+2]**2>bound) return false;
+      }
+      return true;
+    });
+    nearEarthTracks.set(track,confined);
+  }
+  return nearEarthTracks.get(track);
 }
 
 // A pinch often moves one finger a little earlier than the other. The standard
@@ -70,10 +87,16 @@ export class OrbitNavigation {
   tickUp(radial,stamp) {
     const elapsed=this.stamp==null ? 16 : Math.max(0,stamp-this.stamp);
     this.stamp=stamp;
-    const desired=radial || worldUp;
+    if (radial && !this.freeUp) this.freeUp=this.camera.up.clone();
+    const desired=radial || this.freeUp;
+    if (!desired) return;
+    if (!radial && this.camera.up.distanceToSquared(desired)<1e-20) {
+      this.freeUp=null;
+      return;
+    }
     if (this.camera.up.distanceToSquared(desired)<1e-20) return;
     const angle=this.camera.up.angleTo(desired);
-    const t=this.reduced?.matches || angle<1e-5 ? 1 : Math.min(1,elapsed*.005/angle);
+    const t=this.reduced?.matches || angle<1e-5 ? 1 : Math.min(1,Math.min(elapsed,50)*.005/angle);
     this.rotation.setFromUnitVectors(this.camera.up,desired);
     this.stepRotation.identity().slerp(this.rotation,t);
     this.applyUp(this.up.copy(this.camera.up).applyQuaternion(this.stepRotation).normalize());
@@ -84,24 +107,30 @@ export class OrbitNavigation {
       this.camera.position.distanceTo(moon)/moonRadius-1);
     this.controls.rotateSpeed=.13+.27*Math.max(0,Math.min(1,height));
   }
+  distantFromEarth(earth) {
+    return this.camera.position.distanceToSquared(earth.position)>=planetPickRadius**2;
+  }
   pick(map,x,y,bodyTags) {
     const rect=map.canvas.getBoundingClientRect();
     const localX=x-rect.left, localY=y-rect.top;
     const id=map.markers?.pick(localX,localY) ?? null;
-    if (!map.bodies || this.camera.position.distanceToSquared(map.bodies.earth.position)<planetPickRadius**2) return id;
-    if (id===bodyTags.earth.id || id===bodyTags.moon.id) return id;
-    if (id) {
-      const i=map.markers.index.get(id);
-      const radius=this.a.fromArray(map.markers.positions,3*i).distanceTo(map.bodies.earth.position);
-      return nearEarthTarget(map.catalog.byId.get(id),radius) ? bodyTags.earth.id : id;
-    }
+    if (!map.bodies || id===bodyTags.moon.id) return id;
     this.ndc.set(2*localX/rect.width-1,1-2*localY/rect.height);
     this.ray.setFromCamera(this.ndc,this.camera);
     this.earthSphere.center.copy(map.bodies.earth.position);
     this.moonSphere.set(map.bodies.moon.position,map.bodies.moonRadius);
     const earth=this.ray.ray.intersectSphere(this.earthSphere,this.a);
     const moon=this.ray.ray.intersectSphere(this.moonSphere,this.b);
-    if (moon && (!earth || moon.distanceToSquared(this.camera.position)<earth.distanceToSquared(this.camera.position))) return bodyTags.moon.id;
+    const moonInFront=moon && (!earth || moon.distanceToSquared(this.camera.position)<earth.distanceToSquared(this.camera.position));
+    if (id!=null) {
+      if (earth && !moonInFront && this.distantFromEarth(map.bodies.earth)) {
+        const i=map.markers.index.get(id);
+        const radius=this.a.fromArray(map.markers.positions,3*i).distanceTo(map.bodies.earth.position);
+        if (nearEarthTarget(map.catalog.byId.get(id),radius)) return bodyTags.earth.id;
+      }
+      return id;
+    }
+    if (moonInFront) return bodyTags.moon.id;
     return earth ? bodyTags.earth.id : null;
   }
   begin(point,pivotOffset,eyeOffset,minDistance,stamp) {
@@ -136,7 +165,7 @@ export class OrbitNavigation {
   }
   rotateFrame(oldBasis,newBasis,anchor,returnPose) {
     const rotation=new Matrix3().set(...newBasis).multiply(new Matrix3().set(...oldBasis).transpose());
-    for (const v of [this.camera.position,this.controls.target,anchor,returnPose?.pivotOffset,returnPose?.eyeOffset,
+    for (const v of [this.camera.position,this.controls.target,this.freeUp,anchor,returnPose?.pivotOffset,returnPose?.eyeOffset,
       this.flight?.initialEye,this.flight?.initialOffset,this.flight?.pivotOffset,this.flight?.eyeOffset]) v?.applyMatrix3(rotation);
     this.stopInertia();
     this.applyUp(this.up.copy(this.camera.up).applyMatrix3(rotation).normalize());

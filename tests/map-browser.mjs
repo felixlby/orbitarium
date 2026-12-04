@@ -184,7 +184,19 @@ try {
     await page.mouse.move(400,200);
     await page.mouse.wheel(0,11000);
     await page.waitForFunction(()=>window.mapLabels.Earth && window.mapLabels.Moon);
-    await page.mouse.click(...await page.evaluate(n=>window.mapLabels[n],name));
+    if (name==='Earth') {
+      const label=await page.evaluate(()=>window.mapLabels.Earth);
+      await page.mouse.click(...label);
+      assert.notEqual(await page.locator('#map').getAttribute('aria-label'),'Orbit map · Earth');
+      const center=await page.evaluate(()=>window.mapCenters.Earth);
+      await page.mouse.click(center.x,center.y);
+      await page.waitForFunction(()=>document.querySelector('#map').getAttribute('aria-label')==='Orbit map · Earth');
+      await page.waitForTimeout(850);
+      assert.ok(await page.evaluate(()=>Boolean(window.mapLabels.Earth)),'single-click keeps the distant Earth view');
+      await page.mouse.dblclick(center.x,center.y);
+    } else {
+      await page.mouse.click(...await page.evaluate(n=>window.mapLabels[n],name));
+    }
     await page.waitForFunction(n=>document.querySelector('#map').getAttribute('aria-label')==='Orbit map · '+n && !window.mapLabels[n],name);
     if (name==='Moon') {
       await toggleReferences();
@@ -322,6 +334,8 @@ try {
   await button('Close Inspector').click();
   await button('Close Targets').click();
   const ring=await slider.boundingBox(), center=ring.x+ring.width/2;
+  await slider.focus();
+  assert.equal(await page.locator('.orbit-scrub').evaluate(node=>getComputedStyle(node).outlineStyle),'none');
   const prior=Number(await slider.inputValue());
   assert.ok(ring.width<=410 && ring.height<=30,'compact timeline controls');
   await page.mouse.move(center,ring.y+ring.height-19);

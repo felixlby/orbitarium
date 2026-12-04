@@ -169,7 +169,7 @@ body.dragging::after{content:'Drop orbit package or TLE files';position:fixed;in
 #orbitarium .orbit-scrub input:active { cursor:grabbing; }
 #orbitarium .orbit-scrub input::-webkit-slider-thumb { appearance:none; width:8px; height:8px; }
 #orbitarium .orbit-scrub input::-moz-range-thumb { width:8px; height:8px; border:0; }
-#orbitarium .orbit-scrub:has(input:focus-visible) { outline:1px solid #a7d5ff; outline-offset:2px; }
+#orbitarium .orbit-scrub:has(input:focus-visible)::after { content:""; position:absolute; bottom:21px; left:50%; width:6px; height:6px; border-radius:50%; transform:translateX(-50%); background:white; pointer-events:none; }
 
 #orbitarium .orbit-reference-heading { margin:9px 0 1px; color:var(--dim); font:11px var(--label-font); }
 #orbitarium .orbit-settings-nav { display:flex; flex-wrap:wrap; gap:1px 10px; border-bottom:1px solid var(--fine); font-size:11px; }

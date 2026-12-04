@@ -326,7 +326,7 @@ export class MapMarkers {
     }
   }
   pick(x,y) {
-    const label = this.rects.find(r => r.left<=x && x<=r.right && r.top<=y && y<=r.bottom);
+    const label = this.rects.find(r => r.id!==bodyTags.earth.id && r.left<=x && x<=r.right && r.top<=y && y<=r.bottom);
     if (label) return label.id;
     let best = 36, id = null;
     for (let j=0; j<this.pickCount; j++) {
