@@ -8,7 +8,7 @@ const archiveOptions = {level:6,mtime:new Date(2000,0,1)};
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
 // Publish independent, immutable fallbacks. The page can start solely from upstream catalogs.
-export async function buildLiveBackup(packed, folder, data) {
+export async function buildLiveBackup(packed, folder, data, preview=false) {
   const raw = unzipSync(packed);
   const json = name => JSON.parse(strFromU8(raw[name]));
   const manifest = json('manifest.json'), catalog = json('catalog.json');
@@ -71,7 +71,10 @@ export async function buildLiveBackup(packed, folder, data) {
     const blob = await asset('tle-'+key,'json',strToU8(JSON.stringify(rows)));
     groups.push({...blob,epochs:rows.map(([id,,line])=>[id,line.slice(18,32)])});
   }
+  // The preview uses DE440 for the Moon and Sun and the published Earth orientation when in range.
+  const core=preview && json('context.json');
   return {
+    ...(core ? {previewCore:{meta:core.meta,earth:core.earth,moon:{radius_km:core.moon.radius_km},sun:{}}} : {}),
     mirror,built:manifest.built, updated:manifest.databaseUpdated || manifest.packaged,
     sampledIds:baseline.filter(r=>r.orbit?.kind==='samples').map(r=>r.id),
     cislunar:await samplePackage('cislunar',baseline),

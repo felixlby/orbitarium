@@ -1,9 +1,9 @@
-import data from './assets/de440s-context.json' with {type:'json'};
+import initialData from './assets/de440s-context.json' with {type:'json'};
 import { decode } from './loader.js';
 
 let ephemeris;
 
-function ttOffsetSeconds(utc) {
+function ttOffsetSeconds(utc,data) {
   // The Skyfield timescale used to prepare the coefficients assigns TAI−UTC=10 s
   // before the first leap in 1972 and holds the last announced offset in future.
   let leaps = data.leap_ms.length;
@@ -11,10 +11,10 @@ function ttOffsetSeconds(utc) {
   return 42.184 + leaps;
 }
 
-function bodyTrack(coefficients, low, body) {
+function bodyTrack(coefficients, low, body, data) {
   const {start_ms:start, end_ms:end, block_s:block, terms} = data;
   function sample(t, out, offset) {
-    const elapsed = ((t-start)/1000 + ttOffsetSeconds(t)) / block;
+    const elapsed = ((t-start)/1000 + ttOffsetSeconds(t,data)) / block;
     const record = Math.floor(elapsed), x = 2*(elapsed-record)-1;
     const first = (2*record + body)*terms*3, correction = (2*record + body)*6;
     for (let axis=0;axis<3;axis++) {
@@ -34,12 +34,13 @@ function bodyTrack(coefficients, low, body) {
   return {center:'earth',t0_ms:start,t1_ms:end,segments:[segment]};
 }
 
-export function mapEphemeris() {
-  if (ephemeris) return ephemeris;
+export function mapEphemeris(data) {
+  if (!data && ephemeris) return ephemeris;
+  data ??= initialData;
   const coefficients = decode(data.coefficients,'f32'), low = decode(data.low,'f32');
   ephemeris = {
     t0:data.start_ms, t1:data.end_ms,
-    moonTrack:bodyTrack(coefficients,low,0), sunTrack:bodyTrack(coefficients,low,1),
+    moonTrack:bodyTrack(coefficients,low,0,data), sunTrack:bodyTrack(coefficients,low,1,data),
     attitude:{leaps:data.leap_ms,t0:data.start_ms,step:data.attitude_step_s*1000,xyzw:decode(data.attitude,'f32')},
   };
   return ephemeris;

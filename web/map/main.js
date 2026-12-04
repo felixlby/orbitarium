@@ -70,15 +70,34 @@ const imports = bindImports(root,{
   onPackageError:showLoadError,
 });
 if (matchMedia('(min-width:900px)').matches) workspace.selectPanel('targets');
-async function texture(url) { const img = new Image(); img.src = url; await img.decode(); return img; }
-const assets = Promise.all([earth,night,moon,skyMap].map(texture)).then(([earth,night,moon,sky]) => ({earth,night,earthDetail,nightDetail,moon,sky,stars:hipparcos.stars}));
+async function texture(url,priority='auto') {
+  const img=new Image(); img.fetchPriority=priority; img.src=url; await img.decode(); return img;
+}
+const urls={earth,night,moon,sky:skyMap};
+const previews=typeof ORBIT_PREVIEWS==='undefined' ? null : ORBIT_PREVIEWS;
+const assets=Promise.all(Object.entries(previews || urls).map(async ([key,url])=>[key,await texture(url)]))
+  .then(entries=>({...Object.fromEntries(entries),earthDetail,nightDetail,preview:Boolean(previews),stars:hipparcos.stars}));
+
+async function refinePreviews(maps) {
+  for (const key of Object.keys(urls)) {
+    try {
+      const image=await texture(urls[key],'low');
+      const material=view.bodies.earth.material;
+      const channel={earth:material.map,night:material.emissiveMap,moon:view.bodies.moon.material.map,sky:view.sky.uniforms.atlas.value}[key];
+      maps[key]=image;
+      channel.dispose(); channel.image=image; channel.needsUpdate=true;
+      view.projectAgain=view.redraw=true;
+    } catch { /* Keep the decoded startup image when its higher resolution is unavailable. */ }
+  }
+  maps.preview=false;
+}
 
 async function bundled() {
   return bytes(document.getElementById('offline').textContent.trim());
 }
-async function install(pack,preserveView = false,onProgress) {
+async function install(pack,preserveView = false,onProgress,background=false) {
   const request = ++revision;
-  status.hidden = false; status.textContent = 'Loading orbit map…';
+  if (!background) { status.hidden=false; status.textContent='Loading orbit map…'; }
   let motion;
   try {
     const maps = await assets;
@@ -108,9 +127,10 @@ async function install(pack,preserveView = false,onProgress) {
     currentPack = pack;
     workspace.useCatalog(catalog,epoch,preserveView);
     status.hidden = true;
+    if (maps.preview && !preserveView) requestAnimationFrame(()=>requestAnimationFrame(()=>void refinePreviews(maps)));
   } catch (error) {
     if (view?.motion !== motion) motion?.dispose();
-    if (request === revision) showLoadError(error);
+    if (!background && request === revision) showLoadError(error);
     throw error;
   }
 }

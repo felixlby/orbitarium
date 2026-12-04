@@ -1,4 +1,5 @@
-import { openStaticCatalog } from '../data/live-catalog.js';
+import { mapEphemeris } from '../ephemeris.js';
+import { openStaticCatalog, previewCatalog } from '../data/live-catalog.js';
 import { checkedTrack, mergeTracks, readPackage } from '../data/package.js';
 import { readCatalogFiles, fromStoredTles, saveCatalog } from '../leo/catalog-import.js';
 import { loadTLEFromURL, mergeRecord, TLE_SOURCES } from '../orbits/tle-loader.js';
@@ -62,6 +63,36 @@ async function json(url, options = {}) {
 }
 function casefold(value) { return String(value || '').toLowerCase(); }
 
+async function openHostedMap(backup,install,onDataStatus) {
+  const extend=async()=>{
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),45000);
+    try {
+      const response=await fetch(ORBIT_FULL_EPHEMERIS,{signal:controller.signal});
+      if (!response.ok) throw new Error('Ephemeris HTTP '+response.status);
+      mapEphemeris(await response.json());
+    } finally { clearTimeout(timer); }
+  };
+  let expanded=false;
+  const now=Date.now(), {t0,t1}=mapEphemeris();
+  if (now<t0 || now>=t1) { await extend(); expanded=true; }
+  const seed=JSON.parse(document.getElementById('starter-elements').textContent);
+  const initial=previewCatalog(backup.previewCore,seed.records);
+  await install(initial);
+  const progress=message=>onDataStatus({source:message,updated:seed.updated});
+  progress('Updating satellite catalog…');
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  try {
+    const [result,full]=await Promise.all([openStaticCatalog(backup,progress,{targets:initial.targets,updated:seed.updated}),
+      expanded || extend().then(()=>true,()=>false)]);
+    await install(result.pack,true,undefined,true);
+    if (!full) result.details+='\nExtended time range unavailable on this connection.';
+    onDataStatus(result);
+  } catch (error) {
+    onDataStatus({source:'Catalog update failed · Reload to retry',updated:seed.updated,details:error.message});
+  }
+}
+
 export function bindImports(root, {getPack, install, getTime, selectPanel, onPackageError, bundled, onDataStatus=()=>{}}) {
   if (!isDesktop()) {
     root.querySelector('[data-page="import"]').hidden=true;
@@ -69,9 +100,14 @@ export function bindImports(root, {getPack, install, getTime, selectPanel, onPac
       try {
         const backup=JSON.parse(document.getElementById('live-data')?.textContent || 'null');
         if (backup) {
-          const result=await openStaticCatalog(backup);
-          await install(result.pack);
-          onDataStatus(result);
+          const preview=backup.previewCore && typeof ORBIT_FULL_EPHEMERIS!=='undefined';
+          if (preview) {
+            await openHostedMap(backup,install,onDataStatus);
+          } else {
+            const result=await openStaticCatalog(backup,message=>{document.getElementById('status').textContent=message;});
+            await install(result.pack);
+            onDataStatus(result);
+          }
           return;
         }
         const pack=await readPackage(await bundled());

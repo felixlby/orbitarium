@@ -113,14 +113,24 @@ function tleEpoch(lineEpoch) {
   return Date.UTC(yy<57 ? 2000+yy : 1900+yy,0,1)+(Number(lineEpoch.slice(2))-1)*86400000;
 }
 
-let opening;
-export function openStaticCatalog(backup) {
+export function openStaticCatalog(backup,progress,seed) {
   const assetBase=location.protocol==='file:' ? 'https://felixlby.github.io/orbitarium/' : document.baseURI;
-  opening ??= loadLiveCatalog(backup,{assetBase,progress:message=>{document.getElementById('status').textContent=message;}});
-  return opening;
+  return loadLiveCatalog(backup,{assetBase,progress,seed});
 }
 
-export async function loadLiveCatalog(backup, {assetBase, progress=()=>{}}) {
+export function previewCatalog(core,records) {
+  const targets=[];
+  for (const row of records) {
+    const sat=readMeanElements(row);
+    if (!sat) continue;
+    sat.origin=row.provider;
+    targets.push({id:'leo-'+sat.catalogId,norad:sat.catalogId,name:sat.name,regime:'OTHER',
+      source:'keeptrack',dataOrigin:row.provider,sat});
+  }
+  return {core,targets};
+}
+
+export async function loadLiveCatalog(backup, {assetBase, progress=()=>{},seed}) {
   const notes = [], failed = [], dates = [], used = new Set();
   async function attempt(label, task) {
     try { return await task(); }
@@ -195,6 +205,15 @@ export async function loadLiveCatalog(backup, {assetBase, progress=()=>{}}) {
     const latest=sats.reduce((t,sat)=>Math.max(t,epochMillis(sat)),-Infinity);
     notes.push(label+' · '+sats.length+' records · latest epoch '+new Date(latest).toISOString());
     for (const sat of sats) { sat.origin=sat.origin || label; mergeRecord(records,sat); }
+  }
+  // A failed or older feed must not discard a currently displayed mirror record.
+  let retained=0;
+  for (const row of seed?.targets || []) {
+    if (mergeRecord(records,row.sat)) retained++;
+  }
+  if (retained) {
+    sources.push('Published OMM preview');
+    dates.push(Date.parse(seed.updated));
   }
   const missing = (id,epoch) => {
     const sat=records.get(id);

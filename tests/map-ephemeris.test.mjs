@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import data from '../web/assets/de440s-context.json' with {type:'json'};
+import {startupEphemeris} from '../src/package/browser-bundle.mjs';
 import { mapEphemeris } from '../web/ephemeris.js';
 import { sampleTrack } from '../web/states.js';
 
@@ -39,4 +41,19 @@ test('long-range geometric states and terrestrial orientation agree with DE440s 
   }
   assert.equal(sampleTrack(e.moonTrack,e.t0-1,[]),null);
   assert.equal(sampleTrack(e.sunTrack,e.t1+1,[]),null);
+});
+
+test('startup ephemeris retains the full Moon and Sun states and attitude knots across its window',()=>{
+  const full=mapEphemeris(data), seed=startupEphemeris(data,Date.UTC(2026,11,4)), preview=mapEphemeris(seed);
+  assert.ok(seed.coefficients.length<data.coefficients.length/100);
+  for (const t of [preview.t0,Date.UTC(2026,11,4),preview.t1]) {
+    for (const key of ['moonTrack','sunTrack']) {
+      const rv=new Float64Array(6), expected=new Float64Array(6);
+      assert.ok(sampleTrack(preview[key],t,rv) && sampleTrack(full[key],t,expected));
+      for (let i=0;i<6;i++) assert.ok(Math.abs(rv[i]-expected[i])<1e-4);
+    }
+  }
+  const offset=(preview.t0-full.t0)/full.attitude.step*4;
+  assert.deepEqual(preview.attitude.xyzw,full.attitude.xyzw.slice(offset,offset+preview.attitude.xyzw.length));
+  mapEphemeris(data);
 });

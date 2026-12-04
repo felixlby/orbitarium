@@ -43,7 +43,7 @@ export async function buildSite(values) {
     const licenses = await Promise.all(['LICENSE','LICENSES/Cislunar-Eye.txt','web/vendor/three/LICENSE','web/vendor/CELESTIAL_LICENSE','node_modules/satellite.js/LICENSE.md','node_modules/fflate/LICENSE'].map(f=>readFile(local(f),'utf8')));
     const script = ('/*! '+licenses.join('\n')+' */\n'+viewer).replaceAll('</script','<\\/script');
     const fields = {ICON:'data:image/svg+xml;base64,'+icon.toString('base64'),PACKAGE:values.offline ? Buffer.from(packed).toString('base64') : '',SCRIPT:values.hosted ? await hostedBundle(folder,worker,licenses) : '<script>'+script+'</script>',WORKSPACE_STYLE:style};
-    fields.LIVE = JSON.stringify(values.offline ? null : await buildLiveBackup(packed,folder,data)).replaceAll('<','\\u003c');
+    fields.LIVE = JSON.stringify(values.offline ? null : await buildLiveBackup(packed,folder,data,values.hosted)).replaceAll('<','\\u003c');
     fields.CONFIG = JSON.stringify(JSON.parse(await readFile(local(values.config || 'web/map/config.json'),'utf8'))).replaceAll('<','\\u003c');
     await writeFile(out,template.replace(/\{\{([A-Z_]+)\}\}/g,(_,key)=>fields[key]));
     console.log('Built orbit map:',out);
