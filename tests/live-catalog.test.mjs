@@ -28,6 +28,7 @@ test('each opening rechecks upstream, accepts newer epochs, and isolates unavail
     return head+[...head].reduce((n,c)=>n+(c==='-'?1:Number(c)||0),0)%10;
   }
   let epoch='27001.12345678', outage=false, denyAssets=false, denyCislunar=false;
+  let keepGate;
   const attempts=[];
   t.mock.method(globalThis,'fetch',async (url,opts)=>{
     const {hostname,pathname}=new URL(url);
@@ -40,11 +41,30 @@ test('each opening rechecks upstream, accepts newer epochs, and isolates unavail
     if (hostname==='celestrak.org') return Response.json([{OBJECT_NAME:'Six-digit test',NORAD_CAT_ID:123456,
       EPOCH:'2026-12-01T05:32:43.123456',MEAN_MOTION:15.1,INCLINATION:53,RA_OF_ASC_NODE:120,
       ECCENTRICITY:.001,ARG_OF_PERICENTER:40,MEAN_ANOMALY:85,BSTAR:.00008,MEAN_MOTION_DOT:.000001,MEAN_MOTION_DDOT:0}]);
+    await keepGate;
     return new Response(['Vanguard',epochLine(epoch),two].join('\n'));
   });
   const open=()=>loadLiveCatalog(backup,{assetBase:'https://release.test/'});
   const sat=map=>map.pack.targets.find(r=>String(r.norad)==='5').sat;
-  const first=await open();
+  let releaseKeep, showFirst;
+  keepGate=new Promise(resolve=>{releaseKeep=resolve;});
+  const ready=new Promise(resolve=>{showFirst=resolve;});
+  const batches=[];
+  const inFlight=loadLiveCatalog({...backup,previewCore:JSON.parse(Buffer.from(raw['context.json']))},{
+    assetBase:'https://release.test/',onBatch:batch=>{
+      batches.push(batch);
+      if (batch.label==='CelesTrak') showFirst(batch.snapshot());
+    },
+  });
+  try {
+    const early=await ready;
+    assert.ok(early.pack.targets.some(row=>row.id==='leo-123456'));
+    assert.ok(!batches.some(batch=>batch.label==='KeepTrack'));
+    assert.ok(batches.at(-1).finished<batches.at(-1).total);
+  } finally { releaseKeep(); }
+  const first=await inFlight;
+  assert.equal(batches.at(-1).finished,batches.at(-1).total);
+  assert.ok(batches.every((batch,i)=>!i || batch.version>=batches[i-1].version));
   assert.equal(sat(first).tle1,epochLine(epoch));
   assert.equal(first.pack.targets.find(r=>r.id==='leo-123456').sat.satrec.satnum,'123456');
   assert.ok(!attempts.some(p=>p.match(/\/tle-\d/)),'fresh epochs skip backup orbit shards');

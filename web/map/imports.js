@@ -1,5 +1,5 @@
 import { mapEphemeris } from '../ephemeris.js';
-import { openStaticCatalog, previewCatalog } from '../data/live-catalog.js';
+import { catalogCheckCount, openStaticCatalog, previewCatalog } from '../data/live-catalog.js';
 import { checkedTrack, mergeTracks, readPackage } from '../data/package.js';
 import { readCatalogFiles, fromStoredTles, saveCatalog } from '../leo/catalog-import.js';
 import { loadTLEFromURL, mergeRecord, TLE_SOURCES } from '../orbits/tle-loader.js';
@@ -79,17 +79,56 @@ async function openHostedMap(backup,install,onDataStatus) {
   const seed=JSON.parse(document.getElementById('starter-elements').textContent);
   const initial=previewCatalog(backup.previewCore,seed.records);
   await install(initial);
-  const progress=message=>onDataStatus({source:message,updated:seed.updated});
-  progress('Updating satellite catalog…');
+  let installedEphemeris=mapEphemeris();
+  let displayed=initial.targets.length, installedVersion=0, finished=0;
+  let latest, queued=false, applying=Promise.resolve(), lastSwap=0;
+  let stage='Updating satellite catalog…';
+  const show=()=>onDataStatus({source:stage,updated:seed.updated,displayed,finished,total:catalogCheckCount});
+  const progress=message=>{stage=message; show();};
+  function receive(batch) {
+    latest=batch; finished=batch.finished;
+    stage=batch.label+' · Updating catalog';
+    show();
+    if (queued || batch.version===installedVersion) return;
+    queued=true;
+    applying=applying.then(async()=>{
+      // Coalesce shards arriving during propagation and avoid rebuilding thousands of markers for each file.
+      const delay=lastSwap+1200-performance.now();
+      if (lastSwap && delay>0) await new Promise(resolve=>setTimeout(resolve,delay));
+      queued=false;
+      const {version,snapshot}=latest;
+      if (version===installedVersion) return;
+      const result=snapshot();
+      if (!result) return;
+      const ephemeris=mapEphemeris();
+      await install(result.pack,true,undefined,true);
+      installedEphemeris=ephemeris;
+      installedVersion=version;
+      displayed=result.count;
+      lastSwap=performance.now();
+      show();
+    }).catch(error=>{
+      stage='Batch update failed · '+error.message;
+      show();
+    });
+  }
+  show();
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   try {
-    const [result,full]=await Promise.all([openStaticCatalog(backup,progress,{targets:initial.targets,updated:seed.updated,mirror:seed.mirror}),
+    const [result,full]=await Promise.all([openStaticCatalog(backup,progress,
+      {targets:initial.targets,updated:seed.updated,mirror:seed.mirror},receive),
       expanded || extend().then(()=>true,()=>false)]);
-    await install(result.pack,true,undefined,true);
+    await applying;
+    // The long-range ephemeris may arrive after the last set of satellite records.
+    if (installedVersion!==result.version || installedEphemeris!==mapEphemeris()) {
+      await install(result.pack,true,undefined,true);
+    }
     if (!full) result.details+='\nExtended time range unavailable on this connection.';
-    onDataStatus(result);
+    onDataStatus({...result,displayed:result.count,finished:catalogCheckCount,total:catalogCheckCount,complete:true});
   } catch (error) {
-    onDataStatus({source:'Catalog update failed · Reload to retry',updated:seed.updated,details:error.message});
+    await applying;
+    onDataStatus({source:'Catalog update failed · Reload to retry',updated:seed.updated,details:error.message,
+      displayed,finished,total:catalogCheckCount,complete:true});
   }
 }
 

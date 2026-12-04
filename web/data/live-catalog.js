@@ -113,9 +113,12 @@ function tleEpoch(lineEpoch) {
   return Date.UTC(yy<57 ? 2000+yy : 1900+yy,0,1)+(Number(lineEpoch.slice(2))-1)*86400000;
 }
 
-export function openStaticCatalog(backup,progress,seed) {
+// Cislunar, KeepTrack, OMM mirror, CelesTrak, the supplement and the TLE gap check.
+export const catalogCheckCount=6;
+
+export function openStaticCatalog(backup,progress,seed,onBatch) {
   const assetBase=location.protocol==='file:' ? 'https://felixlby.github.io/orbitarium/' : document.baseURI;
-  return loadLiveCatalog(backup,{assetBase,progress,seed});
+  return loadLiveCatalog(backup,{assetBase,progress,seed,onBatch});
 }
 
 export function previewCatalog(core,records) {
@@ -130,8 +133,76 @@ export function previewCatalog(core,records) {
   return {core,targets};
 }
 
-export async function loadLiveCatalog(backup, {assetBase, progress=()=>{},seed}) {
-  const notes = [], failed = [], dates = [], used = new Set();
+function assembleCatalog(backup,online,local,baseline,records) {
+  const used=new Set(), rows = new Map((online?.targets || []).map(r=>[r.id,r]));
+  const newerBackup = online && Date.parse(backup.built)>Date.parse(online.manifest.built);
+
+  if (baseline) {
+    for (const r of baseline.targets) {
+      const live = rows.get(r.id);
+      if (!live?.track || newerBackup && r.track) { rows.set(r.id,{...r,dataOrigin:'Packaged Cislunar Eye'}); if (r.track) used.add(r.id); }
+    }
+  }
+  for (const original of local?.targets || []) {
+    const row={...original,dataOrigin:'Packaged supplement'};
+    const current = rows.get(row.id);
+    if (current?.track && row.track) {
+      const localNewer = Date.parse(row.retrieved)>Date.parse(online?.manifest.built || backup.built);
+      const track = localNewer ? mergeTracks(current.track,row.track) : mergeTracks(row.track,current.track);
+      rows.set(row.id,{...(localNewer ? row : current),track});
+    } else if (!current?.track) rows.set(row.id,row);
+    used.add(row.id);
+  }
+  const byNorad = new Map([...rows.values()].filter(r=>r.norad).map(r=>[String(r.norad),r]));
+  for (const [id,sat] of records) {
+    const row = byNorad.has(id) ? {...byNorad.get(id)} : {id:'leo-'+id,name:sat.name,norad:id,regime:'OTHER'};
+    if (row.track) row.alternate={sat};
+    else { row.source='keeptrack'; row.sat=sat; row.dataOrigin=sat.origin; }
+    if (!row.track && sat.origin==='Packaged TLE') used.add(row.id);
+    rows.set(row.id,row);
+  }
+  let context=(newerBackup && baseline) || online || baseline || local;
+  if (!context && backup.previewCore) context={core:backup.previewCore};
+  if (!context) return null;
+  const targets=[...rows.values()];
+  const counted=new Set();
+  for (const row of targets) if (row.track || row.sat) counted.add(row.norad ? 'norad:'+row.norad : row.id);
+  return {pack:{...context,targets},gaps:used.size,count:counted.size};
+}
+
+export async function loadLiveCatalog(backup, {assetBase, progress=()=>{},seed,onBatch}) {
+  const notes = [], failed = [], dates = [], sources = new Set();
+  const records=new Map(), ranks=new Map();
+  let online,local,baseline,version=0,finished=0,cached;
+  function snapshot() {
+    return cached ??= assembleCatalog(backup,online,local,baseline,records);
+  }
+  function report(label,changed,complete=true) {
+    if (changed) { version++; cached=null; }
+    if (complete) finished++;
+    onBatch?.({label,version,finished,total:catalogCheckCount,snapshot});
+  }
+  function accept(sats,label,rank) {
+    let changed=false;
+    for (const sat of sats || []) {
+      const id=sat.catalogId, old=records.get(id);
+      if (sat.satrec.jdsatepoch===old?.satrec.jdsatepoch && rank<ranks.get(id)) records.delete(id);
+      sat.origin ||= label;
+      if (mergeRecord(records,sat)) { ranks.set(id,rank); changed=true; }
+    }
+    return changed;
+  }
+  accept((seed?.targets || []).map(r=>r.sat),'Published OMM preview',3);
+  function elements(label,rank,promise) {
+    return promise.then(sats=>{
+      if (sats?.length) {
+        sources.add(label);
+        const latest=sats.reduce((t,sat)=>Math.max(t,epochMillis(sat)),-Infinity);
+        notes.push(label+' · '+sats.length+' records · latest epoch '+new Date(latest).toISOString());
+      }
+      report(label,accept(sats,label,rank));
+    });
+  }
   async function attempt(label, task) {
     try { return await task(); }
     catch (e) { failed.push(label); notes.push(label+' · '+e.message); return null; }
@@ -169,91 +240,63 @@ export async function loadLiveCatalog(backup, {assetBase, progress=()=>{},seed})
     if (stamp) dates.push(Date.parse(stamp.replace(' ','T').replace(' UTC','Z')));
     return sats;
   });
-  const [online,keep,active,mirror,local,index] = await Promise.all([
-    attempt('Cislunar Eye',()=>liveSamples(backup.mirror,asset)), attempt('KeepTrack',()=>liveElements(keeptrack)),
-    activeFeed,mirrorFeed,
-    backup.supplement && attempt('Supplement',async()=>readPackage(await asset(backup.supplement))),
-    attempt('TLE backup index',()=>json(backup.tle)),
-  ]);
-  progress('Comparing orbit epochs and filling gaps…');
-  const sources = [], rows = new Map((online?.targets || []).map(r=>[r.id,r]));
-  const newerBackup = online && Date.parse(backup.built)>Date.parse(online.manifest.built);
-  let baseline;
-  if (!online || newerBackup || backup.sampledIds.some(id=>!rows.get(id)?.track)) {
-    baseline = await attempt('Cislunar backup',async()=>readPackage(await asset(backup.cislunar)));
-    for (const r of baseline?.targets || []) {
-      const live = rows.get(r.id);
-      if (!live?.track || newerBackup && r.track) { r.dataOrigin='Packaged Cislunar Eye'; rows.set(r.id,r); if (r.track) used.add(r.id); }
+  const lunarFeed=async()=>{
+    online=await attempt('Cislunar Eye',()=>liveSamples(backup.mirror,asset));
+    if (online) {
+      sources.add('Cislunar Eye'); dates.push(Date.parse(online.manifest.built));
+      notes.push('Cislunar Eye · '+online.manifest.built);
     }
-  }
-  if (online) { notes.push('Cislunar Eye · '+online.manifest.built); sources.push('Cislunar Eye'); dates.push(Date.parse(online.manifest.built)); }
-  for (const row of local?.targets || []) {
-    row.dataOrigin='Packaged supplement';
-    const current = rows.get(row.id);
-    if (current?.track && row.track) {
-      const localNewer = Date.parse(row.retrieved)>Date.parse(online?.manifest.built || backup.built);
-      const track = localNewer ? mergeTracks(current.track,row.track) : mergeTracks(row.track,current.track);
-      rows.set(row.id,{...(localNewer ? row : current),track});
-    } else if (!current?.track) rows.set(row.id,row);
-    used.add(row.id);
-    if (row.retrieved) dates.push(Date.parse(row.retrieved));
-  }
-  const records = new Map();
-  for (const [label,sats] of [['KeepTrack',keep],['Public OMM mirror',mirror],['CelesTrak',active]]) {
-    if (!sats) continue;
-    sources.push(label);
-    const latest=sats.reduce((t,sat)=>Math.max(t,epochMillis(sat)),-Infinity);
-    notes.push(label+' · '+sats.length+' records · latest epoch '+new Date(latest).toISOString());
-    for (const sat of sats) { sat.origin=sat.origin || label; mergeRecord(records,sat); }
-  }
-  // A failed or older feed must not discard a currently displayed mirror record.
-  let retained=0;
-  for (const row of seed?.targets || []) {
-    if (mergeRecord(records,row.sat)) retained++;
-  }
-  if (retained) {
-    sources.push('Published OMM preview');
-    dates.push(Date.parse(seed.updated));
-  }
-  const missing = (id,epoch) => {
-    const sat=records.get(id);
-    return !sat || tleEpoch(epoch)>epochMillis(sat)+0.1;
+    const sampled=new Set(online?.targets.filter(row=>row.track).map(row=>row.id));
+    if (!online || Date.parse(backup.built)>Date.parse(online.manifest.built) || backup.sampledIds.some(id=>!sampled.has(id))) {
+      if (online) report('Cislunar Eye',true,false);
+      baseline=await attempt('Cislunar backup',async()=>readPackage(await asset(backup.cislunar)));
+    }
+    report('Cislunar Eye',Boolean(online || baseline));
   };
-  const pending = (index || []).filter(group=>group.epochs.some(([id,epoch])=>missing(id,epoch)));
-  // Bound concurrent downloads on a cold or disconnected upstream.
-  async function fill() {
-    while (pending.length) {
-      const ref = pending.pop();
-      await attempt('TLE backup '+ref.file.split('/').pop().split('-')[1],async()=>{
-        for (const [id,name,l1,l2] of await json(ref)) {
-          if (!missing(id,l1.slice(18,32))) continue;
-          const sat=readTle(l1,l2,name);
-          if (sat.catalogId!==id || sat.satrec.error) continue;
-          sat.origin='Packaged TLE'; mergeRecord(records,sat);
-        }
-      });
+  const supplement=async()=>{
+    local=backup.supplement && await attempt('Supplement',async()=>readPackage(await asset(backup.supplement)));
+    for (const row of local?.targets || []) if (row.retrieved) dates.push(Date.parse(row.retrieved));
+    report('Supplement',Boolean(local));
+  };
+  const liveElementsDone=Promise.all([
+    elements('KeepTrack',0,attempt('KeepTrack',()=>liveElements(keeptrack))),
+    elements('Public OMM mirror',1,mirrorFeed),
+    elements('CelesTrak',2,activeFeed),
+  ]);
+  const fillGaps=async()=>{
+    const [index]=await Promise.all([attempt('TLE backup index',()=>json(backup.tle)),liveElementsDone]);
+    progress('Comparing orbit epochs and filling gaps…');
+    const missing=(id,epoch)=>!records.has(id) || tleEpoch(epoch)>epochMillis(records.get(id))+0.1;
+    const pending=(index || []).filter(group=>group.epochs.some(([id,epoch])=>missing(id,epoch)));
+    async function fill() {
+      while (pending.length) {
+        const ref=pending.pop();
+        const changed=await attempt('TLE backup '+ref.file.split('/').pop().split('-')[1],async()=>{
+          const sats=[];
+          for (const [id,name,l1,l2] of await json(ref)) {
+            if (!missing(id,l1.slice(18,32))) continue;
+            const sat=readTle(l1,l2,name);
+            if (sat.catalogId===id && !sat.satrec.error) sats.push(sat);
+          }
+          return accept(sats,'Packaged TLE',4);
+        });
+        if (changed) report('TLE backup',true,false);
+      }
     }
+    await Promise.all(Array.from({length:Math.min(4,pending.length)},fill));
+    report('TLE backup',false);
+  };
+  await Promise.all([lunarFeed(),supplement(),fillGaps()]);
+  const merged=snapshot();
+  if (!merged) throw new Error('Could not load the Earth–Moon context. '+notes.join(' · '));
+  if (seed?.targets.some(row=>records.get(row.sat.catalogId)===row.sat)) {
+    sources.add('Published OMM preview'); dates.push(Date.parse(seed.updated));
   }
-  await Promise.all(Array.from({length:Math.min(4,pending.length)},fill));
-  const byNorad = new Map([...rows.values()].filter(r=>r.norad).map(r=>[String(r.norad),r]));
-  for (const [id,sat] of records) {
-    const row = byNorad.get(id) || {id:'leo-'+id,name:sat.name,norad:id,regime:'OTHER'};
-    if (row.track) row.alternate={sat};
-    else { row.source='keeptrack'; row.sat=sat; row.dataOrigin=sat.origin; }
-    if (!row.track && sat.origin==='Packaged TLE') used.add(row.id);
-    rows.set(row.id,row);
-  }
-  let context=(newerBackup && baseline) || online || baseline || local;
-  if (!context && backup.previewCore) {
-    context={core:backup.previewCore};
-    sources.push('Published Earth–Moon context');
-  }
-  if (!context) throw new Error('Could not load the Earth–Moon context. '+notes.join(' · '));
-  if (used.size) { dates.push(Date.parse(backup.updated)); notes.push('Backup snapshot · '+backup.updated); }
+  if (!online && !baseline && !local) sources.add('Published Earth–Moon context');
+  if (merged.gaps) { dates.push(Date.parse(backup.updated)); notes.push('Backup snapshot · '+backup.updated); }
   if (baseline && !online) dates.push(Date.parse(backup.built));
-  const updated = dates.reduce((latest,t)=>Number.isFinite(t)?Math.max(latest,t):latest,-Infinity);
-  const source = [...sources, ...(used.size ? ['Packaged gaps: '+used.size] : []),
+  const updated=dates.reduce((latest,t)=>Number.isFinite(t)?Math.max(latest,t):latest,-Infinity);
+  const source=[...sources,...(merged.gaps ? ['Packaged gaps: '+merged.gaps] : []),
     ...(failed.length ? ['Unavailable: '+failed.join(', ')] : [])].join(' · ');
-  return {pack:{...context,targets:[...rows.values()]},source,updated:Number.isFinite(updated)?new Date(updated).toISOString():null,
-    details:notes.join('\n')};
+  return {pack:merged.pack,count:merged.count,version,source,updated:Number.isFinite(updated)?new Date(updated).toISOString():null,details:notes.join('\n')};
 }

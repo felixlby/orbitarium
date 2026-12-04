@@ -122,17 +122,21 @@ export class OrbitMap {
     this.renderer.setAnimationLoop(stamp => this.frame(stamp));
   }
   setPackage(catalog,motion,epoch,{preserveView = false} = {}) {
-    const scene = new THREE.Scene();
-    const markers = new MapMarkers(catalog,this.overlay,this.visibility,this.renderer.getPixelRatio());
-    const bodies = new Bodies(catalog.world,scene,this.renderer,this.assets,[]);
-    this.mapLayers.attachEarth(bodies.earth);
+    const w=catalog.world;
+    const reuseBodies=preserveView && this.bodies?.moonRadius===w.moonRadius/RE_KM;
+    const markers=new MapMarkers(catalog,this.overlay,this.visibility,this.renderer.getPixelRatio());
+    const scene=reuseBodies ? this.scene : new THREE.Scene();
+    const bodies=reuseBodies ? this.bodies : new Bodies(w,scene,this.renderer,this.assets,[]);
+    const sunDisk=reuseBodies ? this.sunDisk : photosphere();
+    if (reuseBodies) bodies.w=w;
+    else {
+      this.mapLayers.attachEarth(bodies.earth);
+      bodies.light.add(sunDisk);
+      this.atmosphere.applySurfaceLighting(bodies.earth.material,{atmosphere:true});
+      this.atmosphere.applySurfaceLighting(bodies.moon.material,{atmosphere:false});
+      bodies.terminator.visible=false;
+    }
     this.setPinnedTrails([]);
-    const sunDisk = photosphere();
-    bodies.light.add(sunDisk);
-    this.atmosphere.applySurfaceLighting(bodies.earth.material,{atmosphere:true});
-    this.atmosphere.applySurfaceLighting(bodies.moon.material,{atmosphere:false});
-    bodies.terminator.visible = false;
-    const w = catalog.world;
     this.referenceTargets={
       iss:catalog.targets.find(t=>String(t.norad)==='25544'),
       css:catalog.targets.find(t=>String(t.norad)==='48274'),
@@ -143,14 +147,18 @@ export class OrbitMap {
     if (this.scene) {
       this.motion.dispose();
       this.clearLines(); this.overlays.remove(this.markers.mesh); this.markers.dispose();
-      for (const mesh of [this.bodies.earth,this.bodies.moon,this.bodies.terminator,this.sunDisk]) {
+      if (!reuseBodies) for (const mesh of [this.bodies.earth,this.bodies.moon,this.bodies.terminator,this.sunDisk]) {
         mesh.geometry.dispose(); mesh.material.map?.dispose(); mesh.material.emissiveMap?.dispose(); mesh.material.dispose();
       }
     }
     this.overlays.add(markers.mesh);
-    const previousTarget = preserveView && catalog.byId.has(this.selected) ? this.selected : null;
-    const previousFollow = preserveView && (catalog.byId.has(this.following) ||
-      this.following === bodyTags.earth.id || this.following === bodyTags.moon.id) ? this.following : null;
+    const resolveId=id=>{
+      if (!preserveView || !id) return null;
+      if (catalog.byId.has(id) || this.bodyFor(id)) return id;
+      const norad=this.catalog?.byId.get(id)?.norad;
+      return norad ? catalog.targets.find(target=>String(target.norad)===String(norad))?.id ?? null : null;
+    };
+    const previousTarget=resolveId(this.selected), previousFollow=resolveId(this.following);
     Object.assign(this,{ catalog,motion,markers,scene,bodies,sunDisk,epoch,started:performance.now(),lastTime:null,markerTime:null,
       selected:previousTarget,hovered:null,pointer:null,following:previousFollow,redraw:true });
     if (preserveView) {

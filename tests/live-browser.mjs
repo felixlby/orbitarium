@@ -25,9 +25,12 @@ try {
   page.on('request',r=>sources.add(new URL(r.url()).hostname));
   // Start with all catalog and image transfers stalled. A real globe frame must still reach WebGL.
   let release;
+  let releaseMirror;
+  const mirrorGate=new Promise(resolve=>{releaseMirror=resolve;});
   const gate=new Promise(resolve=>{release=resolve;});
   await page.route(/(?:\.jpg|\.json|\.bin|\.zip)(?:\?|$)|\/cislunar-eye\/|celestrak\.org/,async route=>{
-    await gate;
+    const pathname=new URL(route.request().url()).pathname;
+    await (/(catalog-meta\.json|elements\.bin)$/.test(pathname) ? mirrorGate : gate);
     await route.continue().catch(()=>{});
   });
   await page.addInitScript(()=>{
@@ -51,7 +54,15 @@ try {
       assert.match(previewSelection,/ISS|ZARYA/i);
     }
     console.log('First interactive Earth frame (cold load, catalog requests stalled):',await page.evaluate(()=>Math.round(firstGlobeFrame)),'ms');
-  } finally { release(); }
+    releaseMirror();
+    await page.waitForFunction(()=>{
+      const status=document.querySelector('[data-provenance]');
+      return Number(status.dataset.loaded)>1000 && status.dataset.loading==='true';
+    },null,{timeout:90000});
+    assert.equal(await page.locator('[data-catalog-progress] progress').isVisible(),true);
+    if (previewSelection) assert.equal(await page.locator('#map').getAttribute('aria-label'),previewSelection);
+    console.log('One mirror loaded while remaining feeds are stalled:',await page.locator('[data-loaded-count]').innerText());
+  } finally { releaseMirror(); release(); }
   // Intentional stalls above consume providers' timeout budgets on slow software-rendered CI.
   // Verify the real deployment's mirror integrity on an ordinary, uninterrupted page opening.
   await page.unrouteAll({behavior:'wait'});
@@ -60,13 +71,14 @@ try {
     await page.getByRole('searchbox').fill('25544');
     await page.locator('.orbit-target-button').filter({hasText:'NORAD 25544'}).first().click();
   }
-  await page.waitForFunction(()=>document.querySelector('[data-provenance]')?.title.includes('records'),null,{timeout:remote ? 720000 : 120000});
+  await page.waitForFunction(()=>document.querySelector('[data-provenance]')?.dataset.loading==='false',null,{timeout:remote ? 720000 : 120000});
   if (previewSelection) assert.equal(await page.locator('#map').getAttribute('aria-label'),previewSelection);
   assert.equal(await page.locator('#offline').textContent(),'');
   assert.equal(await page.locator('[data-page="import"]').isVisible(),false);
   assert.deepEqual(await page.evaluate(()=>indexedDB.databases()),[]);
   for (const host of ['app.keeptrack.space','celestrak.org','exoplanet5.github.io']) assert.ok(sources.has(host),host);
   const label=page.locator('[data-provenance]');
+  assert.ok(Number(await label.getAttribute('data-loaded'))>1000);
   const provenance=await label.innerText();
   console.log(provenance,await label.getAttribute('title'));
   assert.match(provenance,/Cislunar Eye/);

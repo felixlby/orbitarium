@@ -60,9 +60,19 @@ const imports = bindImports(root,{
   getTime:() => view?.lastTime,
   install,
   bundled,
-  onDataStatus({source,updated,details}) {
+  onDataStatus({source,updated,details,displayed,finished,total,complete=false}) {
     const label = root.querySelector('[data-provenance]');
-    label.textContent = dataProvenance(source,updated);
+    label.querySelector('[data-source-status]').textContent=dataProvenance(source,updated);
+    const progress=label.querySelector('[data-catalog-progress]');
+    progress.hidden=displayed==null;
+    if (!progress.hidden) {
+      const bar=progress.querySelector('progress');
+      bar.hidden=complete; bar.max=total; bar.value=finished;
+      label.dataset.loaded=String(displayed);
+      label.dataset.loading=String(!complete);
+      progress.querySelector('span').textContent=displayed.toLocaleString('en-US')+' satellites loaded'+
+        (complete ? '' : ' · '+finished+'/'+total+' checks');
+    }
     label.title = details || '';
     label.hidden = false;
   },

@@ -194,6 +194,8 @@ body.dragging::after{content:'Drop orbit package or TLE files';position:fixed;in
 #orbitarium .orbit-path-toggle[aria-pressed="mixed"] { color:#a7d5ff; }
 #orbitarium .orbit-provenance { position:absolute; right:12px; bottom:9px; max-width:26vw; font:11px/1.35 var(--label-font); color:#a9b5c0; text-align:right; }
 #orbitarium .orbit-workspace[data-panel="observe"] .orbit-sidebar { width:min(318px,calc(100% - var(--rail) - 25px)); }
+#orbitarium [data-catalog-progress] { color:#e4edf2; font-variant-numeric:tabular-nums; }
+#orbitarium [data-catalog-progress] progress { width:56px; height:4px; margin-left:6px; vertical-align:middle; accent-color:#91c4d8; }
 @media(max-width:730px) { #orbitarium .orbit-provenance { right:6px; bottom:2px; max-width:100%; font-size:9px; } }
 @media (max-width:720px) {
   #orbitarium { --rail:46px; }
