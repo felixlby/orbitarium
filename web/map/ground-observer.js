@@ -12,6 +12,18 @@ export function geodeticSite(lat,lon) {
   return {lat,lon,position:[n*cp*cl,n*cp*sl,n*(1-e2)*sp], east:[-sl,cl,0],north:[-sp*cl,-sp*sl,cp],up:[cp*cl,cp*sl,sp]};
 }
 
+// Height along the WGS84 surface normal. The projection also works at either pole.
+export function geodeticHeightKm(horizontal,polar) {
+  let latitude=Math.atan2(polar,horizontal);
+  for (let i=0;i<5;i++) {
+    const sin=Math.sin(latitude);
+    const normalRadius=a/Math.sqrt(1-e2*sin*sin);
+    latitude=Math.atan2(polar+e2*normalRadius*sin,horizontal);
+  }
+  const sin=Math.sin(latitude);
+  return horizontal*Math.cos(latitude)+polar*sin-a*Math.sqrt(1-e2*sin*sin);
+}
+
 export function lookAngles(site,x,y,z) {
   x-=site.position[0]; y-=site.position[1]; z-=site.position[2];
   const component = basis=>basis[0]*x+basis[1]*y+basis[2]*z;

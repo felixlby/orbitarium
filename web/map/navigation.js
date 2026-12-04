@@ -2,10 +2,12 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {Matrix3, Quaternion, Raycaster, Sphere, Vector2, Vector3} from 'three';
 
 import {RE_KM} from '../states.js';
+import {geodeticHeightKm} from './ground-observer.js';
 
 const worldUp=new Vector3(0,1,0);
 const nearEarthRadius=8; // Geocentric scene units. Includes LEO, navigation and geosynchronous orbits.
 const planetPickRadius=12;
+const gravityCeilingKm=500;
 const duration=780;
 const nearEarthTracks=new WeakMap();
 
@@ -83,6 +85,13 @@ export class OrbitNavigation {
     // r170 only initializes this orbit basis at construction, even if camera.up changes later.
     this.controls._quat.setFromUnitVectors(up,worldUp);
     this.controls._quatInverse.copy(this.controls._quat).invert();
+  }
+  gravityApplies(target,radial,earth) {
+    if (radial.lengthSq()>=(1+gravityCeilingKm/RE_KM)**2) return false;
+    if (!target.sat && (target.track?.center!=='earth' || ['NEOCP_GEO','EARTH_NEAR_HELIO'].includes(target.regime))) return false;
+    const fixed=this.a.copy(radial).applyQuaternion(this.rotation.copy(earth.quaternion).invert()).multiplyScalar(RE_KM);
+    const height=geodeticHeightKm(Math.hypot(fixed.x,fixed.z),fixed.y);
+    return height>=0 && height<gravityCeilingKm-1e-9;
   }
   tickUp(radial,stamp) {
     const elapsed=this.stamp==null ? 16 : Math.max(0,stamp-this.stamp);

@@ -5,11 +5,11 @@ import {build} from 'esbuild';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const {outputFiles}=await build({stdin:{resolveDir:root,contents:
-  "export * from './web/map/navigation.js'; export {OrbitMap} from './web/map/view.js'; export {MapMarkers,bodyTags} from './web/map/markers.js'; export {PerspectiveCamera,Vector2,Vector3} from 'three';"},
+  "export * from './web/map/navigation.js'; export {OrbitMap} from './web/map/view.js'; export {MapMarkers,bodyTags} from './web/map/markers.js'; export {PerspectiveCamera,Quaternion,Vector2,Vector3} from 'three';"},
   bundle:true,write:false,format:'esm',alias:{
     'three/addons':root+'/web/vendor/three/addons',
     three:root+'/web/vendor/three/three.module.min.js'}});
-const {OrbitNavigation,MapOrbitControls,nearEarthTarget,OrbitMap,MapMarkers,bodyTags,PerspectiveCamera,Vector2,Vector3}=
+const {OrbitNavigation,MapOrbitControls,nearEarthTarget,OrbitMap,MapMarkers,bodyTags,PerspectiveCamera,Quaternion,Vector2,Vector3}=
   await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'));
 const v=(x=0,y=0,z=0)=>new Vector3(x,y,z);
 function setup() {
@@ -83,7 +83,7 @@ test('ordinary selection changes gravity; explicit tracking and deselection fly 
   const near={id:'sat',name:'station',sat:{satrec:{alta:.08}}};
   controls.minDistance=1.04;
   Object.assign(view,{camera,controls,navigation:nav,canvas:{setAttribute(){}},catalog:{byId:new Map([['sat',near]])},
-    bodies:{earth:{position:v()},moon:{position:v(60,0,0)},moonRadius:.27},
+    bodies:{earth:{position:v(),quaternion:new Quaternion()},moon:{position:v(60,0,0)},moonRadius:.27},
     markers:{index:new Map([['sat',0]]),positions:[1.07,0,0],valid:[1]}, markerTime:0,
     navPoint:v(),gravityUp:v(),followAnchor:v(),followDelta:v()});
   const originalEye=camera.position.clone(), originalPivot=controls.target.clone();
@@ -91,6 +91,12 @@ test('ordinary selection changes gravity; explicit tracking and deselection fly 
   for (let t=0;t<700;t+=16) {view.updateNavigation(t,true); controls.update();}
   assert.equal(view.following,undefined);
   close(camera.up,v(1,0,0)); close(controls.target,originalPivot); close(camera.position,originalEye);
+  for (const [height,expected] of [[500,v(0,1,0)],[500.001,v(0,1,0)],[499.999,v(1,0,0)]]) {
+    view.markers.positions=[1+height/6378.137,0,0];
+    for (let frame=0;frame<60;frame++) {view.updateNavigation(nav.stamp+16,true); controls.update();}
+    close(camera.up,expected);
+  }
+  view.markers.positions=[1.07,0,0];
   view.focus('sat'); const arrival=nav.flight.start+1000;
   view.updateNavigation(arrival,true); controls.update();
   assert.equal(view.following,'sat'); close(controls.target,v(1.07,0,0));
@@ -104,6 +110,19 @@ test('ordinary selection changes gravity; explicit tracking and deselection fly 
   assert.equal(view.following,bodyTags.earth.id);
   close(camera.up,v(0,1,0)); close(controls.target,originalPivot); close(camera.position,originalEye);
   assert.equal(controls.minDistance,1.04);
+});
+
+test('gravity uses the instantaneous WGS84 height in a rotated frame',()=>{
+  const {nav}=setup(), a=6378.137, f=1/298.257223563, e2=f*(2-f);
+  const earth={quaternion:new Quaternion().setFromAxisAngle(v(1,0,0),.8)};
+  const sat={sat:{satrec:{alta:24}}};
+  for (const latitude of [0,45,90,-90]) {
+    const phi=latitude*Math.PI/180, sin=Math.sin(phi), cos=Math.cos(phi), n=a/Math.sqrt(1-e2*sin*sin);
+    for (const height of [499.999,500,500.001]) {
+      const radial=v((n+height)*cos/a,(n*(1-e2)+height)*sin/a,0).applyQuaternion(earth.quaternion);
+      assert.equal(nav.gravityApplies(sat,radial,earth),height<500);
+    }
+  }
 });
 
 test('distant picking groups Earth satellites while keeping the Moon and outer trajectories distinct',()=>{

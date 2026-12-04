@@ -1,4 +1,4 @@
-import { OrbitNavigation, MapOrbitControls, nearEarthTarget } from './navigation.js';
+import { OrbitNavigation, MapOrbitControls } from './navigation.js';
 import { earthSiteAt } from './observer.js';
 import * as THREE from 'three';
 import { Bodies } from '../scene/bodies.js';
@@ -291,7 +291,9 @@ export class OrbitMap {
     const point=new THREE.Vector3().fromArray(this.markers.positions,3*i);
     eyeOffset.copy(this.camera.position).sub(point).normalize();
     const radial=point.clone().sub(this.bodies.earth.position);
-    if (nearEarthTarget(target,radial.length())) {
+    // Also keep a follow destination above the rendered surface when approaching from its far side.
+    const insideEarth=this.navPoint.copy(radial).addScaledVector(eyeOffset,.7).lengthSq()<1;
+    if (insideEarth || this.navigation.gravityApplies(target,radial,this.bodies.earth)) {
       radial.normalize();
       const vertical=eyeOffset.dot(radial);
       if (vertical<.2 || vertical>.97) {
@@ -329,10 +331,7 @@ export class OrbitMap {
     let radial=null;
     if (selected && this.markers.valid[j]) {
       const up=this.gravityUp.fromArray(this.markers.positions,3*j).sub(this.bodies.earth.position);
-      if (nearEarthTarget(selected,up.length())) radial=up.normalize();
-    } else if (selected && this.navigation.freeUp && this.markerTime==null) {
-      // Hold the current roll while a scrubbed epoch is waiting for its worker.
-      radial=this.camera.up;
+      if (this.navigation.gravityApplies(selected,up,this.bodies.earth)) radial=up.normalize();
     }
     this.navigation.tickUp(radial,stamp);
     this.navigation.sensitivity(this.bodies.earth.position,this.bodies.moon.position,this.bodies.moonRadius);
