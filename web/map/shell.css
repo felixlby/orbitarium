@@ -30,8 +30,7 @@ body.dragging::after{content:'Drop orbit package or TLE files';position:fixed;in
   position:relative; z-index:4; display:flex; justify-content:space-between; align-items:center; gap:6px; padding:0 15px;
 }
 #orbitarium .orbit-brand { display:flex; align-items:center; gap:7px; font-size:13px; font-weight:600; letter-spacing:.045em; }
-#orbitarium .orbit-emblem { position:relative; width:22px; height:11px; border:1px solid #dce3e9; border-radius:50%; transform:rotate(-37deg); flex:none; }
-#orbitarium .orbit-emblem::after { content:''; position:absolute; width:4px; height:4px; border-radius:50%; inset:2.5px 8px; background:#dce3e9; }
+#orbitarium .orbit-emblem { display:block; flex:none; filter:brightness(0) invert(1); }
 #orbitarium .orbit-quick { display:flex; align-items:center; gap:4px; font-size:12px; }
 #orbitarium .orbit-quick-menu { position:relative; }
 #orbitarium .orbit-quick-menu summary {

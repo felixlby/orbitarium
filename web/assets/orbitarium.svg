@@ -1,9 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#101820"/>
-  <circle cx="32" cy="32" r="16" fill="none" stroke="#a1d4fc" stroke-width="7"/>
-  <g transform="rotate(-36 32 32)">
-    <path d="M5 32a27 9 0 0 0 54 0" fill="none" stroke="#101820" stroke-width="7"/>
-    <path d="M5 32a27 9 0 0 0 54 0" fill="none" stroke="#ffd54f" stroke-width="3"/>
-    <circle cx="59" cy="32" r="4" fill="#ffd54f"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Orbitarium">
+  <defs>
+    <mask id="crossing" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="white"/>
+      <path d="M5.2 31.6C5.2 37.1 17.8 41.1 32 41.1S57.7 37.2 58.8 31.6" fill="none" stroke="black" stroke-width="6.4"/>
+    </mask>
+  </defs>
+  <g transform="rotate(-34 32 32)">
+    <circle cx="32" cy="32" r="15.85" fill="none" stroke="#A6D7F5" stroke-width="6.5" mask="url(#crossing)"/>
+    <path d="M15.2 24.1C9.8 25.6 5.2 28.3 5.2 31.6C5.2 38.4 17.3 42.5 32 42.5C43.6 42.5 53.4 39.65 60.1 35.906A3.9 3.9 0 1 0 54.31 32.779C54.40 34.03 53.3 35.17 51.35 36.10C46.9 38.22 40.0 39.6 32 39.6C18.4 39.6 7.1 36.3 7.1 31.6C7.1 28.85 11.0 26.2 15.2 24.1Z" fill="#FFD06A"/>
   </g>
 </svg>
