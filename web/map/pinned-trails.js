@@ -45,7 +45,7 @@ export class PinnedTrails {
       if (target.hidden) continue;
       const coverage=orbitCoverage(target,time);
       if (coverage.kind==='none' || !catalog.stateAt(target,time,catalog.state)) continue;
-      const span=trailSpan(target,this.settings);
+      const span=trailSpan(target,this.settings,time);
       const runs=yield* catalog.trailSteps(target,time,0,{batch:true,span,maxTurns});
       const arc=coverage.segment;
       const r=this.color.set(target.color);

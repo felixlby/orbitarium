@@ -1,3 +1,5 @@
+import { stationSolution } from '../orbits/station-modules.js';
+
 export const defaultOrbitSettings = Object.freeze({
   timelineDays:7, trailStyle:'forecast', trailWindow:'auto', pastHours:6, futureHours:6
 });
@@ -10,6 +12,7 @@ export function changeOrbitSettings(current, update) {
   return next;
 }
 
-export function trailSpan(target,settings) {
-  return settings.trailWindow==='auto' ? target.span : {past:settings.pastHours*3600,future:settings.futureHours*3600};
+export function trailSpan(target,settings,time) {
+  if (settings.trailWindow==='auto') return stationSolution(target.stationMember,time)?.target.span || target.span;
+  return {past:settings.pastHours*3600,future:settings.futureHours*3600};
 }

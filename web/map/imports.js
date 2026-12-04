@@ -22,7 +22,7 @@ function mergeTles(pack, sats) {
     else updated++;
     const next = accepted.get(sat.catalogId);
     if (row.track) row.alternate = {sat:next};
-    else Object.assign(row,{sat:next,source:'keeptrack'});
+    else Object.assign(row,{sat:next,source:'keeptrack',dataOrigin:next.origin});
     targets.set(row.id,row);
   }
   return {pack:added || updated ? {...pack,targets:[...targets.values()]} : pack,added,updated};

@@ -1,6 +1,7 @@
 import { DIRECTORY_SOURCES, escapeHtml, utc } from '../ui/format.js';
 import { RE_KM } from '../states.js';
 import { QUALITY } from '../model.js';
+import { stationSolution } from '../orbits/station-modules.js';
 import { orbitCoverage } from '../orbits/catalog.js';
 import { preference, savePreference } from './preferences.js';
 
@@ -133,6 +134,11 @@ export function bindDirectory(root, getView, revealInspector) {
     let coverage, solution;
     if (tleEpochMs != null && !segment) {
       solution = 'SGP4 · Earth-centered TEME';
+      const shared = stationSolution(target.stationMember,time);
+      if (shared) {
+        const source = shared.target.dataOrigin || shared.target.sat.origin;
+        solution += ' · '+[shared.group.name+' shared orbit','NORAD '+shared.target.norad,source,stamp(shared.epoch)].filter(Boolean).join(' · ');
+      }
       coverage = (target.sat.tle1 ? 'TLE' : 'OMM')+' epoch '+stamp(tleEpochMs);
       if (kind === 'none' || (view.markerTime === time && !positioned)) coverage = 'No trajectory at this time · ' + coverage;
     } else if (segment) {

@@ -1,3 +1,4 @@
+import { stationSolution } from '../orbits/station-modules.js';
 import * as THREE from 'three';
 import { AU_KM, assumedGeometricAlbedo, diameterOf, dimensionSource, fluxRatio, visualMagnitude } from './photometry.js';
 import { geodeticSite, groundObserver, passIntervals, findPass } from './ground-observer.js';
@@ -84,7 +85,8 @@ export function bindObserver(panel,getView) {
     lastTime=time;lastSecond=second;
     if (!panelOpen()) return;
     next.disabled=!(site && target);latest=observe?.(time,true);copy.disabled=!Number.isFinite(latest?.lit);
-    const tleEpoch=target?.sat && (target.sat.satrec.jdsatepoch-2440587.5)*day;
+    const sat=stationSolution(target?.stationMember,time)?.target.sat || target?.sat;
+    const tleEpoch=sat && (sat.satrec.jdsatepoch-2440587.5)*day;
     el('elements').textContent=Number.isFinite(tleEpoch)?
       'TLE propagation · '+fmt(Math.abs(time-tleEpoch)/day,' d',1)+(time>=tleEpoch?' after':' before')+' element epoch.':'';
     el('target').textContent=target?.name || 'Satellite observation';

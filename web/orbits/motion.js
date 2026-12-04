@@ -1,3 +1,4 @@
+import { stationSolution } from './station-modules.js';
 import { RE_KM } from '../states.js';
 import { positionKnots, positionWeights, interpolatePosition } from './state-window.js';
 
@@ -120,7 +121,9 @@ export class OrbitMotion {
     const h00=2*cubed-3*squared+1, h01=-2*cubed+3*squared;
     const h10=(cubed-2*squared+u)*dt, h11=(cubed-squared)*dt;
     for (let i=0; i<valid.length; i++) {
-      const slot = this.slots[i], j = 3*i;
+      const target = this.catalog.targets[i];
+      const shared = target.stationMember && stationSolution(target.stationMember,time);
+      const slot = this.slots[shared ? shared.index : i], j = 3*i;
       if (slot>=0 && snapshot) {
         const a=3*slot;
         valid[i]=Number.isFinite(snapshot[a]);

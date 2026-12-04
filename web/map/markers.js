@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { stationMarkerDuplicates } from '../orbits/station-modules.js';
 import { RE_KM } from '../states.js';
 import { sunlightFraction } from '../solar.js';
 import { diameterOf, AU_KM, assumedGeometricAlbedo } from './photometry.js';
@@ -41,6 +42,7 @@ function occulted(eye, point, center, radius) {
 export class MapMarkers {
   constructor(catalog, labels, visibility = defaultVisibility, pixelRatio = 1) {
     this.catalog = catalog;
+    this.stationDuplicates = new Set();
     this.labels = labels;
     this.ctx = labels.getContext('2d');
     this.rows = catalog.targets;
@@ -152,7 +154,8 @@ export class MapMarkers {
     }
     colors.needsUpdate = true;
   }
-  project(camera, bodies, width, height) {
+  project(camera, bodies, width, height, time, selected) {
+    stationMarkerDuplicates(this.catalog.stationGroups || [],time,selected,this.valid,this.stationDuplicates);
     const p = new THREE.Vector3();
     const {markerSizePx} = this.visibility;
     const physical=this.physical.value=this.visibility.mode==='physical';
@@ -185,7 +188,7 @@ export class MapMarkers {
     this.labelOrder.length=0;
     const measureSignal=needsLabelSignal(this.visibility);
     for (let i=0; i<this.rows.length; i++) {
-      if (!this.valid[i] || this.rows[i].hidden) continue;
+      if (!this.valid[i] || this.rows[i].hidden || (this.rows[i].stationMember && this.stationDuplicates.has(i))) continue;
       p.fromArray(this.positions,i*3);
       const behindBody=occulted(camera.position,p,earth,1) || occulted(camera.position,p,bodies.moon.position,bodies.moonRadius);
       if (!physical && behindBody) continue;

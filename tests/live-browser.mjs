@@ -108,5 +108,12 @@ try {
   assert.equal(await page.locator('#map').getAttribute('aria-label'),selected);
   await page.getByRole('button',{name:'Expand Inspector'}).click();
   assert.equal(await page.locator('#orbit-inspector-details').isVisible(),true);
+  const issOrbit=await page.locator('[data-target-solution]').textContent();
+  assert.match(issOrbit,/ISS shared orbit · NORAD/);
+  await page.getByRole('searchbox').fill('25575');
+  await page.locator('.orbit-target-button').filter({hasText:'NORAD 25575'}).first().click();
+  assert.match(await page.locator('#map').getAttribute('aria-label'),/UNITY/i);
+  assert.equal(await page.locator('[data-target-solution]').textContent(),issOrbit);
+  console.log('Zarya and Unity:',issOrbit);
   assert.deepEqual(errors,[]);
 } finally { await browser.close(); if (!remote) server.close(); }

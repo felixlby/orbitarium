@@ -179,7 +179,7 @@ export class OrbitMap {
     this.selected = id; this.redraw = true;
     if (release && changed && this.returnPose) this.releaseFollow();
     this.canvas.setAttribute('aria-label', id ? 'Orbit map · '+this.catalog.byId.get(id).name : 'Orbit map');
-    if (changed) this.onSelection?.(id);
+    if (changed) { this.projectAgain = true; this.onSelection?.(id); }
   }
   timeAt(stamp = performance.now()) {
     const {t0,t1} = this.catalog.world;
@@ -388,7 +388,7 @@ export class OrbitMap {
       if (!entry || time<entry.from || time>=entry.until) {
         this.clearLine(target);
         const from = this.direction<0 ? Math.max(this.catalog.world.t0,time-trailLookaheadMs) : time;
-        const span=trailSpan(target,this.trailSettings);
+        const span=trailSpan(target,this.trailSettings,from);
         entry={runs:[],from,span,until:from+trailLookaheadMs*2,job:this.catalog.trailSteps(target,from,trailLookaheadMs*2,{span})};
         this.lines.set(target,entry);
       }
@@ -440,7 +440,7 @@ export class OrbitMap {
     if (refreshBackdrop) refineEarthImagery(this);
     const reproject = refreshBackdrop || newMarkers;
     if (reproject) {
-      this.markers.project(this.camera,this.bodies,this.width,this.height); this.projectAgain = false;
+      this.markers.project(this.camera,this.bodies,this.width,this.height,this.markerTime ?? time,this.selected); this.projectAgain = false;
     }
     this.markers.draw(this.width,this.height,this.renderer.getPixelRatio(),this.selected,this.hovered);
     if (this.pointer && reproject) {

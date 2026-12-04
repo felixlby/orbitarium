@@ -1,3 +1,4 @@
+import { linkStationModules, stationSolution } from './station-modules.js';
 import { World, defaultTrail } from '../model.js';
 import { mapEphemeris } from '../ephemeris.js';
 import { RE_KM, segmentAt } from '../states.js';
@@ -63,6 +64,7 @@ export class OrbitCatalog {
     this.world = new World(pack.core, { targets: [], regimes: pack.regimes }, mapEphemeris());
     this.world.frame = 'eci';
     this.targets = pack.targets.map(target => ({...target}));
+    this.stationGroups = linkStationModules(this.targets);
     this.byId = new Map(this.targets.map(t => [t.id, t]));
     for (const t of this.targets) {
       const cislunar=t.source==='catalog' || /^(?:EM_|LUNAR_ORBIT$|CISLUNAR_HEO$|TRANSLUNAR$)/.test(t.regime);
@@ -74,7 +76,8 @@ export class OrbitCatalog {
 
   // Both adapters write a geometric geocentric ICRF state in km and km/s.
   stateAt(target, time, out) {
-    if (target.sat) return sampleInertial(target.sat, this.world, time, time / 86400000 + 2440587.5, out, 0, true);
+    const sat = stationSolution(target.stationMember,time)?.target.sat || target.sat;
+    if (sat) return sampleInertial(sat, this.world, time, time / 86400000 + 2440587.5, out, 0, true);
     // Alternate TLEs for deep-space missions may describe only the launch phase.
     return !!this.world.stateAt(target, time, out);
   }
@@ -93,12 +96,14 @@ export class OrbitCatalog {
     return step.value;
   }
 
-  *trailSteps(target, now, lookaheadMs, {batch = false, span = target.span, maxTurns = Infinity} = {}) {
+  *trailSteps(target, now, lookaheadMs, {batch = false, span, maxTurns = Infinity} = {}) {
+    const orbit = stationSolution(target.stationMember,now)?.target || target;
+    span ??= orbit.span;
     const { frame, frames } = this.world;
     const basis = new Float64Array(9), rotation = new Float64Array(9);
     const runs = [];
     const sections = target.track?.segments || (target.sat ? [{t0_ms:this.world.t0, t1_ms:this.world.t1,
-      step_s:target.sat.periodMinutes*60/320}] : []);
+      step_s:orbit.sat.periodMinutes*60/320}] : []);
     for (const future of [false, true]) {
       const from = Math.max(this.world.t0, future ? now : now - 1000 * span.past);
       const to = Math.min(this.world.t1, future ? now + 1000 * span.future + lookaheadMs : now + lookaheadMs);
@@ -124,11 +129,17 @@ export class OrbitCatalog {
         }
         const maxSamples = batch ? 48 : 2048;
         // Long custom windows may cover many revolutions. Sample every revolution to avoid aliasing loops into chords.
-        const periodMs=target.sat.periodMinutes*60000;
+        const periodMs=orbit.sat.periodMinutes*60000;
         const budgetStep=(span[future?'future':'past']*1000+lookaheadMs)/maxSamples;
         const step = Math.max(seg.step_s*500,Math.min(budgetStep,periodMs/(batch ? 48 : 160)));
         let points = [], times = [];
+        let lastSolution;
         const append = t => {
+          if (target.stationMember) {
+            const solution = stationSolution(target.stationMember,t)?.target || target;
+            if (lastSolution && lastSolution !== solution) flush();
+            lastSolution = solution;
+          }
           const index = points.length;
           if (!this.positionAt(target,t,points,index)) { flush(); return; }
           if (frame !== 'eci') {

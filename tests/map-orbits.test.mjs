@@ -34,7 +34,8 @@ test('map states and both trail halves meet the marker in Earth-centered ICRF', 
       export {propagateFixed} from './web/orbits/tle.js'; export {MapTrail} from './web/map/trail.js'; export {Vector3} from 'three';`,resolveDir:fileURLToPath(new URL('../',import.meta.url))},
     bundle:true,write:false,format:'esm',minify:true,alias:{three:fileURLToPath(new URL('../web/vendor/three/three.module.min.js',import.meta.url))}});
   const {OrbitCatalog,OrbitMotion,sampleWindow,samplePositionWindow,propagateFixed,MapTrail,Vector3} = await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'));
-  const catalog = new OrbitCatalog(await readPackage(await readFile(file))), w = catalog.world;
+  const pack=await readPackage(await readFile(file));
+  const catalog = new OrbitCatalog(pack), w = catalog.world;
   for (const resonance of [1,2]) {
     const record=catalog.targets.find(row=>row.sat?.satrec.irez===resonance)?.sat;
     if (!record) continue;
@@ -49,6 +50,19 @@ test('map states and both trail halves meet the marker in Earth-centered ICRF', 
       }
     }
   }
+  // A partial refresh can leave a docked module with a different orbit and epoch.
+  const zarya=catalog.targets.find(row=>Number(row.norad)===25544);
+  const unity=catalog.targets.find(row=>Number(row.norad)===25575);
+  assert.ok(zarya?.sat && unity?.sat);
+  const older={...unity,sat:{...unity.sat,periodMinutes:unity.sat.periodMinutes-1,satrec:{...unity.sat.satrec,
+    jdsatepoch:zarya.sat.satrec.jdsatepoch-2,mo:unity.sat.satrec.mo+0.5}}};
+  const pair=new OrbitCatalog({...pack,targets:[older,zarya]});
+  const [attached,primary]=pair.targets;
+  const stationState=new Float64Array(6),moduleState=new Float64Array(6);
+  assert.ok(pair.stateAt(primary,w.now,stationState));
+  assert.ok(pair.stateAt(attached,w.now,moduleState));
+  assert.deepEqual(moduleState,stationState);
+  assert.deepEqual(pair.trail(attached,w.now),pair.trail(primary,w.now));
   const t = w.now, state = new Float64Array(6), native = catalog.byId.get('lro');
   assert.equal(native.track.center,'moon'); assert.ok(catalog.stateAt(native,t,state));
   const relative = new Float64Array(6), moon = new Float64Array(6);
