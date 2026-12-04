@@ -13,13 +13,16 @@
 #orbit-intro .intro-art svg>g>path{mask:url(#intro-reveal)}
 #orbit-intro .intro-trace{stroke-dasharray:1 2;animation:intro-trace .66s ease-in-out 2.05s both}
 #orbit-intro .intro-satellite{stroke-dasharray:0 2;animation:intro-flight .66s ease-in-out 2.05s both}
-/* Two additional laps only while the first scene is pending. The mask takes the
-   fixed satellite out of the mark while its moving counterpart is on the orbit. */
-#orbit-intro .intro-lap{opacity:0;stroke-dasharray:0 2;animation:intro-lap 1.45s linear 2.9s 2}
-#orbit-intro .intro-head-cut{opacity:0;animation:intro-hide-head 1.45s linear 2.9s 2}
-#orbit-intro.quick :is(.intro-lap,.intro-head-cut){animation:none}
-@keyframes intro-lap{0%{stroke-dashoffset:0;opacity:1}17%,36%{opacity:0}13%,40%,100%{opacity:1}100%{stroke-dashoffset:-1}}
-@keyframes intro-hide-head{from,to{opacity:1}}
+/* A single inherited dash offset moves both the head and its trailing segments.
+   The crossfade spans both laps so nothing resets at the seam between them. */
+#orbit-intro{--lap-duration:1.45s;--lap-start:2.9s;--lap-window:calc(2 * var(--lap-duration))}
+#orbit-intro .intro-chase,#orbit-intro .intro-still-cut{opacity:0}
+#orbit-intro:not(.quick) :is(.intro-chase,.intro-still-cut){animation:intro-chase var(--lap-window) linear var(--lap-start)}
+#orbit-intro:not(.quick) .intro-lap{animation:intro-lap var(--lap-duration) linear var(--lap-start) 2}
+#orbit-intro:not(.quick) .intro-art mask path{animation:intro-cut .52s ease-in-out 2.17s both,intro-solid-ring var(--lap-window) linear var(--lap-start)}
+@keyframes intro-lap{from{stroke-dashoffset:0}to{stroke-dashoffset:-1}}
+@keyframes intro-chase{0%,100%{opacity:0}4%,96%{opacity:1}}
+@keyframes intro-solid-ring{0%,100%{opacity:1}4%,96%{opacity:0}}
 @keyframes intro-expand{from{transform:translate(85px,58px) scale(.70)}to{transform:translate(160px,58px) scale(2.10)}}
 @keyframes intro-letters{to{opacity:0;transform:translateX(16px)}}
 @keyframes intro-color{from{stroke:#edf5fa}to{stroke:#A6D7F5}}
@@ -42,7 +45,11 @@
       <path id="intro-loop" pathLength="1" d="M58.2 32.5C61 22 34 18.5 15.2 24.1C9.8 26 5.9 28.6 6.1 31.6C6.1 37.4 18 41.05 32 41.05S54.7 37.4 58.2 32.5Z"/>
       <mask id="intro-reveal" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
         <use class="intro-trace" href="#intro-flight" fill="none" stroke="white" stroke-width="10" stroke-linecap="round"/>
-        <circle class="intro-head-cut" cx="58.2" cy="32.5" r="4.1" fill="black"/>
+        <rect class="intro-still-cut" width="64" height="64" fill="black"/>
+      </mask>
+      <mask id="intro-depth" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+        <rect width="64" height="64" fill="white"/>
+        <path d="M12.9 32a19.1 19.1 0 0 1 38.2 0Z" fill="black"/>
       </mask>
     </defs>
     <text class="intro-letters" x="100" y="70" fill="#edf5fa" font-family="Segoe UI,system-ui,sans-serif" font-weight="600" font-size="36">rbitarium</text>
@@ -50,7 +57,14 @@
       <g transform="translate(-32 -32)">
         <svg class="intro-art" width="64" height="64" viewBox="0 0 64 64">{{MARK}}</svg>
         <g transform="rotate(-34 32 32)">
-          <use class="intro-lap" href="#intro-loop" fill="none" stroke="#FFD06A" stroke-width="7.8" stroke-linecap="round"/>
+          <g class="intro-chase" mask="url(#intro-depth)">
+            <g class="intro-lap" fill="none" stroke="#FFD06A" stroke-linecap="round">
+              <use href="#intro-loop" stroke-dasharray="0 .62 .38 0" stroke-width="1.05" opacity=".50"/>
+              <use href="#intro-loop" stroke-dasharray="0 .76 .24 0" stroke-width="1.9" opacity=".80"/>
+              <use href="#intro-loop" stroke-dasharray="0 .88 .12 0" stroke-width="2.65"/>
+              <use href="#intro-loop" stroke-dasharray="0 1" stroke-width="7.8"/>
+            </g>
+          </g>
           <use class="intro-satellite" href="#intro-flight" fill="none" stroke="#FFD06A" stroke-width="6.4" stroke-linecap="round"/>
         </g>
       </g>
