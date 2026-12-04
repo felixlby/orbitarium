@@ -78,7 +78,17 @@ const previews=typeof ORBIT_PREVIEWS==='undefined' ? null : ORBIT_PREVIEWS;
 const assets=Promise.all(Object.entries(previews || urls).map(async ([key,url])=>[key,await texture(url)]))
   .then(entries=>({...Object.fromEntries(entries),earthDetail,nightDetail,preview:Boolean(previews),stars:hipparcos.stars}));
 
+async function refineStars() {
+  try {
+    const response=await fetch(ORBIT_FULL_STARS,{priority:'low'});
+    if (!response.ok) return;
+    view.sky.setStars(await response.json());
+    view.sky.setFrame(view.catalog.world.S);
+    view.setSkyAppearance(skyAppearance);
+  } catch { /* The bright stars remain visible if the full star catalog cannot load. */ }
+}
 async function refinePreviews(maps) {
+  if (typeof ORBIT_FULL_STARS!=='undefined') void refineStars();
   for (const key of Object.keys(urls)) {
     try {
       const image=await texture(urls[key],'low');

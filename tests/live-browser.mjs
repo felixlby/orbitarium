@@ -46,7 +46,7 @@ try {
       const targets=page.locator('[data-page="targets"]');
       if (await targets.getAttribute('aria-expanded')!=='true') await targets.click();
       await page.getByRole('searchbox').fill('25544');
-      await page.locator('.orbit-target-button').filter({hasText:'NORAD 25544'}).first().click({timeout:5000});
+      await page.locator('.orbit-target-button').filter({hasText:'NORAD 25544'}).first().click();
       previewSelection=await page.locator('#map').getAttribute('aria-label');
       assert.match(previewSelection,/ISS|ZARYA/i);
     }

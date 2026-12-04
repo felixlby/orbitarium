@@ -28,11 +28,25 @@ export async function hostedBundle(folder,worker,licenses) {
   const full=await readFile(path.join(directory,'de440s-context.json'));
   const filename='de440s-'+createHash('sha256').update(full).digest('hex').slice(0,16)+'.json';
   await writeFile(path.join(outdir,filename),full);
+  const {stars}=JSON.parse(await readFile(path.join(directory,'hipparcos-v8.json')));
+  const fullStars=JSON.stringify(stars);
+  const starsFile='hipparcos-'+createHash('sha256').update(fullStars).digest('hex').slice(0,16)+'.json';
+  await writeFile(path.join(outdir,starsFile),fullStars);
+  const previewStars={units:stars.units};
+  const magnitudes=Buffer.from(stars.mag,'base64'), visible=[];
+  for (let i=0;i<stars.n;i++) if (magnitudes.readInt16LE(i*2)*stars.units.mag<=4) visible.push(i);
+  previewStars.n=visible.length;
+  for (const key of ['ra','dec','mag','bv']) {
+    const fullColumn=Buffer.from(stars[key],'base64'), column=Buffer.alloc(visible.length*2);
+    visible.forEach((index,i)=>fullColumn.copy(column,i*2,index*2,index*2+2));
+    previewStars[key]=column.toString('base64');
+  }
   const previews={};
   for (const [key,name] of Object.entries({earth:'earth_4096',night:'earth-night-4096',moon:'moon_4096',sky:'milkyway-2020-4k'})) {
     previews[key]='data:image/jpeg;base64,'+(await readFile(path.join(directory,'preview',name+'.jpg'))).toString('base64');
   }
   const assets={name:'map-startup-assets',setup(builder) {
+    builder.onLoad({filter:/hipparcos-v8\.json$/},()=>({contents:JSON.stringify({stars:previewStars}),loader:'json'}));
     builder.onLoad({filter:/de440s-context\.json$/},()=>({contents:JSON.stringify(startupEphemeris(JSON.parse(full))),loader:'json'}));
     builder.onResolve({filter:/\/assets\/.+\.jpg$/},async args=>{
       const file=path.resolve(args.resolveDir,args.path), bytes=await readFile(file);
@@ -46,7 +60,7 @@ export async function hostedBundle(folder,worker,licenses) {
     outdir,entryNames:'map',metafile:true,target:'es2020',minify:true,legalComments:'inline',
     plugins:[assets,localThree],banner:{js:'/*! '+licenses.join('\n')+' */'},
     define:{ORBIT_WORKER_SOURCE:JSON.stringify(worker),ORBIT_PREVIEWS:JSON.stringify(previews),
-      ORBIT_FULL_EPHEMERIS:JSON.stringify('assets/'+filename)}});
+      ORBIT_FULL_STARS:JSON.stringify('assets/'+starsFile),ORBIT_FULL_EPHEMERIS:JSON.stringify('assets/'+filename)}});
   const entry=Object.keys(result.metafile.outputs)[0];
   const version=createHash('sha256').update(await readFile(entry)).digest('hex').slice(0,16);
   return `<script defer src="assets/${path.basename(entry)}?v=${version}" onerror="document.getElementById('status').textContent='Map download failed. Reload to retry.'"></script>`;

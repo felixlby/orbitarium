@@ -67,10 +67,15 @@ export class CelestialBackground {
     this.scene.add(sky);
     this.fromFrame = new THREE.Matrix3();
     this.rotationMatrix = new THREE.Matrix4();
-    if (stars) {
-      this.stars=catalogStars(stars);
-      this.scene.add(this.stars);
+    if (stars) this.setStars(stars);
+  }
+  setStars(catalog) {
+    const stars=catalogStars(catalog);
+    if (this.stars) {
+      this.scene.remove(this.stars);
+      this.stars.geometry.dispose(); this.stars.material.dispose();
     }
+    this.stars=stars; this.scene.add(stars);
   }
   setAppearance({starSize,starBrightness,milkyWayBrightness}) {
     this.uniforms.milkyWayBrightness.value=milkyWayBrightness;
