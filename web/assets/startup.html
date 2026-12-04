@@ -1,12 +1,25 @@
-<style>#orbit-intro{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;background:#0b1219;pointer-events:none;user-select:none;animation:intro-dismiss .26s ease-out 1.75s both}
+<style>#orbit-intro{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#0b1219;color:#edf5fa;text-align:center}
+#orbit-intro.leaving{animation:intro-dismiss .22s ease-out forwards}
+#orbit-intro :is(#status,#loading){display:block;position:static;inset:auto;transform:none;box-sizing:border-box;margin:0;padding:0 12px;max-width:min(90vw,34rem);height:auto;border:none;background:none;color:#afbecb;font:13px/1.5 "Segoe UI",sans-serif;pointer-events:auto;overflow-wrap:anywhere}
+#orbit-intro [hidden]{display:none!important}
+#orbit-intro a{color:#b6dafa}
+#orbit-intro .intro-retry{display:none;font:13px "Segoe UI",sans-serif}
+#orbit-intro.failed .intro-retry{display:inline}
 #orbit-intro .intro-stage{width:min(320px,90vw);height:auto;overflow:visible}
-#orbit-intro .intro-expand{transform-origin:0 0;animation:intro-expand .68s cubic-bezier(.45,0,.18,1) .28s both}
-#orbit-intro .intro-letters{animation:intro-letters .27s ease-out .28s both}
-#orbit-intro .intro-art circle{animation:intro-color .55s ease .35s both}
-#orbit-intro .intro-art mask path{stroke-dasharray:1 2;animation:intro-cut .52s ease-in-out 1s both}
+#orbit-intro .intro-expand{transform-origin:0 0;animation:intro-expand .68s cubic-bezier(.45,0,.18,1) 1.45s both}
+#orbit-intro .intro-letters{animation:intro-letters .27s ease-out 1.45s both}
+#orbit-intro .intro-art circle{animation:intro-color .55s ease 1.48s both}
+#orbit-intro .intro-art mask path{stroke-dasharray:1 2;animation:intro-cut .52s ease-in-out 2.17s both}
 #orbit-intro .intro-art svg>g>path{mask:url(#intro-reveal)}
-#orbit-intro .intro-trace{stroke-dasharray:1 2;animation:intro-trace .66s ease-in-out .88s both}
-#orbit-intro .intro-satellite{stroke-dasharray:0 2;animation:intro-flight .66s ease-in-out .88s both}
+#orbit-intro .intro-trace{stroke-dasharray:1 2;animation:intro-trace .66s ease-in-out 2.05s both}
+#orbit-intro .intro-satellite{stroke-dasharray:0 2;animation:intro-flight .66s ease-in-out 2.05s both}
+/* Two additional laps only while the first scene is pending. The mask takes the
+   fixed satellite out of the mark while its moving counterpart is on the orbit. */
+#orbit-intro .intro-lap{opacity:0;stroke-dasharray:0 2;animation:intro-lap 1.45s linear 2.9s 2}
+#orbit-intro .intro-head-cut{opacity:0;animation:intro-hide-head 1.45s linear 2.9s 2}
+#orbit-intro.quick :is(.intro-lap,.intro-head-cut){animation:none}
+@keyframes intro-lap{0%{stroke-dashoffset:0;opacity:1}17%,36%{opacity:0}13%,40%,100%{opacity:1}100%{stroke-dashoffset:-1}}
+@keyframes intro-hide-head{from,to{opacity:1}}
 @keyframes intro-expand{from{transform:translate(85px,58px) scale(.70)}to{transform:translate(160px,58px) scale(2.10)}}
 @keyframes intro-letters{to{opacity:0;transform:translateX(16px)}}
 @keyframes intro-color{from{stroke:#edf5fa}to{stroke:#A6D7F5}}
@@ -14,14 +27,22 @@
 @keyframes intro-trace{from{stroke-dashoffset:1;opacity:0}8%{opacity:1}to{stroke-dashoffset:0;opacity:1}}
 @keyframes intro-flight{from{stroke-dashoffset:0;opacity:0}10%,90%{opacity:1}to{stroke-dashoffset:-1;opacity:0}}
 @keyframes intro-dismiss{from{opacity:1}to{opacity:0;visibility:hidden}}
-@media(prefers-reduced-motion:reduce){#orbit-intro{display:none}}
+@media(prefers-reduced-motion:reduce){
+  #orbit-intro *,#orbit-intro.leaving{animation:none!important}
+  #orbit-intro .intro-expand{transform:translate(160px,58px) scale(2.10)}
+  #orbit-intro .intro-letters,#orbit-intro .intro-satellite{display:none}
+  #orbit-intro .intro-art svg>g>path{mask:none}
+  #orbit-intro .intro-art mask path{stroke-dasharray:none}
+}
 </style>
-<div id="orbit-intro" aria-hidden="true">
-  <svg class="intro-stage" viewBox="0 0 320 116" xmlns="http://www.w3.org/2000/svg">
+
+  <svg aria-hidden="true" class="intro-stage" viewBox="0 0 320 116" xmlns="http://www.w3.org/2000/svg">
     <defs>
       <path id="intro-flight" pathLength="1" d="M15.2 24.1C9.8 26 5.9 28.6 6.1 31.6C6.1 37.4 18 41.05 32 41.05S54.7 37.4 58.2 32.5"/>
+      <path id="intro-loop" pathLength="1" d="M58.2 32.5C61 22 34 18.5 15.2 24.1C9.8 26 5.9 28.6 6.1 31.6C6.1 37.4 18 41.05 32 41.05S54.7 37.4 58.2 32.5Z"/>
       <mask id="intro-reveal" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
         <use class="intro-trace" href="#intro-flight" fill="none" stroke="white" stroke-width="10" stroke-linecap="round"/>
+        <circle class="intro-head-cut" cx="58.2" cy="32.5" r="4.1" fill="black"/>
       </mask>
     </defs>
     <text class="intro-letters" x="100" y="70" fill="#edf5fa" font-family="Segoe UI,system-ui,sans-serif" font-weight="600" font-size="36">rbitarium</text>
@@ -29,9 +50,9 @@
       <g transform="translate(-32 -32)">
         <svg class="intro-art" width="64" height="64" viewBox="0 0 64 64">{{MARK}}</svg>
         <g transform="rotate(-34 32 32)">
+          <use class="intro-lap" href="#intro-loop" fill="none" stroke="#FFD06A" stroke-width="7.8" stroke-linecap="round"/>
           <use class="intro-satellite" href="#intro-flight" fill="none" stroke="#FFD06A" stroke-width="6.4" stroke-linecap="round"/>
         </g>
       </g>
     </g>
   </svg>
-</div>

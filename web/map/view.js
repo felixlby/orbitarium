@@ -119,7 +119,18 @@ export class OrbitMap {
       if (e.key === 'Escape') { this.pointer = this.hovered = null; this.select(null); }
       if (e.key === 'Enter' && this.selected) this.focus(this.selected);
     });
-    this.renderer.setAnimationLoop(stamp => this.frame(stamp));
+    this.renderer.setAnimationLoop(stamp => {
+      if (!this.onFirstFrame) return this.frame(stamp);
+      try {
+        if (!this.frame(stamp)) return;
+      } catch (error) {
+        this.renderer.setAnimationLoop(null);
+        this.onStartupRenderError(error);
+        return;
+      }
+      this.onFirstFrame();
+      this.onFirstFrame=null;
+    });
   }
   setPackage(catalog,motion,epoch,{preserveView = false} = {}) {
     const w=catalog.world;
@@ -462,5 +473,6 @@ export class OrbitMap {
     this.renderer.render(this.overlays,this.camera);
     this.atmosphere.present(this.renderer);
     this.redraw = trailsPending;
+    return true;
   }
 }

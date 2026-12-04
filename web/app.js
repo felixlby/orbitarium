@@ -23,6 +23,7 @@ import * as readout from './ui/readout.js';
 import * as neocpUI from './ui/neocp.js';
 import { isDesktop, migrateBrowserImports, writeRecords, getArcs, getStatus } from './data/import-store.js';
 import { setupOnline } from './ui/online.js';
+import { finishStartup, startupFailed } from './ui/startup.js';
 import * as timelineUI from './ui/timeline.js';
 import { readState, writeState } from './ui/url.js';
 import { renderLegend, legendUI as legendRows } from './ui/legend.js';
@@ -37,6 +38,7 @@ const core = registered('core'), catalog = registered('catalog');
 const base = window.CLE_DATA_BASE || 'data';
 if (!core || !catalog) {
   $('loading').textContent = `Data sidecars missing: ${base}/core.js and ${base}/catalog.js must load before the page script (run make build).`;
+  startupFailed();
   throw new Error('Orbitarium: core.js / catalog.js not registered');
 }
 
@@ -1125,6 +1127,7 @@ async function main() {
     }
     try { showDatabase(await getStatus()); }
     catch(error) {
+      startupFailed();
       $('loading').textContent=error.message;
       if (error.previousDesktop) {
         const link=document.createElement('a');
@@ -1154,7 +1157,9 @@ async function main() {
     select: id => { select(id); sheetDone(); }, focus: id => { focusOn(id); sheetDone(); }, get selected() { return state.selected; } });
   renderLegend($('legend')); wireUI();
   try { setupScene(); } catch (error) {
-    $('loading').hidden = true; $('render-error').hidden = false; $('render-error-detail').textContent = error.message; console.error('Orbitarium renderer:', error);
+    $('render-error').hidden=false;
+    $('render-error-detail').textContent=error.message;
+    throw error;
   }
   marks = new timelineUI.TimelineMarks($('timeline-marks'), { t0: W.t0, t1: W.t1, now: W.now });
   pendingSel = /^(req|leo)-/.test(url.sel) && !W.byId.has(url.sel) ? url.sel : null;   // taken back when its request is redrawn
@@ -1167,8 +1172,14 @@ async function main() {
   list.render();
   if (url.sel && !pendingSel) select(url.sel);
   legendUI(); layersUI(); viewUI(); frameUI(); ticks(); ui(true);
-  $('loading').hidden = true;
-  requestAnimationFrame(frame);
+  requestAnimationFrame(now=>{
+    try {
+      if (!renderReady) throw new Error('Graphics context unavailable. Reload the page.');
+      frame(now);
+      finishStartup();
+    }
+    catch (error) { reportStartupError(error); }
+  });
   if (leoDirectory?.source === 'local') void leoDirectory.load('local');
   else if (leoDirectory) void leoDirectory.enqueue('Saved TLEs', null, async () => ({satellites: []}));
 }
@@ -1184,4 +1195,9 @@ window.__cle = { state, layers, chips, clock, world: W, select, setFrame, setChi
   labelsShown: () => [...document.querySelectorAll('.label-layer:not(.sky-labels) .body-label')].filter(e => !e.hidden).map(e => e.textContent),
   edgesShown: () => [...document.querySelectorAll('.edge-marker')].filter(e => !e.hidden).map(e => e.dataset.id),
   screenOf: id => W.byId.get(id)?.screen || null };
-main();
+function reportStartupError(error) {
+  startupFailed();
+  $('loading').textContent=error.message;
+  console.error('Orbitarium startup:',error);
+}
+main().catch(reportStartupError);

@@ -61,7 +61,18 @@ function embedFixture(bytes) {
 }
 const fixtureHtml=embedFixture(fixture);
 const corruptedFixture=Buffer.from(zipSync({...fixtureFiles,'probe.json':strToU8('{}')}));
-const server = createServer((req,res) => {
+let releaseViewer;
+const viewerGate=new Promise(resolve=>{releaseViewer=resolve;});
+const server = createServer(async(req,res) => {
+  if (req.url==='/slow/index.html') {
+    const split=fixtureHtml.indexOf('<main aria-label="Orbitarium map">');
+    assert.ok(split>0);
+    res.writeHead(200,{'Content-Type':'text/html'});
+    res.write(fixtureHtml.slice(0,split));
+    await viewerGate;
+    res.end(fixtureHtml.slice(split));
+    return;
+  }
   const payload = req.url==='/broken/index.html' ? embedFixture(corruptedFixture) :
     {'/site/index.html':html,'/fixture/index.html':fixtureHtml}[req.url];
   if (!payload) {res.writeHead(404).end(); return;}
@@ -121,6 +132,22 @@ try {
     await page.waitForFunction(()=>document.querySelector('#status').hidden && Object.keys(window.mapLabels).length);
     await page.locator('#orbit-intro').waitFor({state:'hidden'});
   }
+  await page.goto('http://127.0.0.1:'+server.address().port+'/slow/index.html',{waitUntil:'commit'});
+  try {
+    const splash=page.locator('#orbit-intro');
+    await splash.locator('#status').waitFor();
+    const word=splash.locator('.intro-letters'), lap=splash.locator('.intro-lap');
+    assert.ok(await word.evaluate(el=>el.getAnimations()[0].effect.getTiming().delay>=1000));
+    await lap.evaluate(async el=>{
+      const animation=el.getAnimations()[0];
+      if (animation.effect.getTiming().iterations!==2) throw new Error('Expected two waiting orbits');
+      await animation.finished;
+    });
+    assert.ok(await splash.isVisible(),'loading screen survives a slow transfer after both laps');
+    const status=await splash.locator('#status').boundingBox(),mark=await splash.locator('svg.intro-stage').boundingBox();
+    assert.ok(status.y>=mark.y+mark.height);
+  } finally { releaseViewer(); }
+  await ready();
   await page.goto('http://127.0.0.1:'+server.address().port+'/site/index.html'); await ready();
   const displayed = Date.parse(await page.locator('[data-clock]').getAttribute('datetime'));
   assert.ok(displayed >= afterPackage && displayed < afterPackage + 60000,'opening an old package starts at wall time');
@@ -486,6 +513,9 @@ try {
   await page.goto('http://127.0.0.1:'+server.address().port+'/broken/index.html');
   await page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('probe.json'));
   assert.equal(await page.locator('#status').isVisible(),true,'a corrupt embedded member produces a load error');
+  assert.ok(await page.locator('#orbit-intro.failed .intro-retry').isVisible());
+  await page.emulateMedia({reducedMotion:'reduce'});
+  assert.equal(await page.locator('#orbit-intro .intro-stage').evaluate(el=>el.getAnimations({subtree:true}).length),0);
   await page.setViewportSize({width:390,height:844}); await page.goto(pathToFileURL(path.join(root,'build/offline-test/index.html')).href); await ready();
   assert.equal(await page.locator('#map').evaluate(el=>el.clientWidth),390); assert.equal(await page.evaluate(()=>window.mapLines),0);
   const shaderTest = await build({entryPoints:[path.join(root,'tests/support/depth-scene.js')],bundle:true,write:false,

@@ -1,3 +1,4 @@
+import { finishStartup, startupFailed } from '../ui/startup.js';
 import { imagerySource } from './imagery-source.js';
 import { OrbitMotion } from '../orbits/motion.js';
 import { OrbitCatalog } from '../orbits/catalog.js';
@@ -73,6 +74,9 @@ const imports = bindImports(root,{
       label.dataset.loading=String(!complete);
       progress.querySelector('span').textContent=displayed.toLocaleString('en-US')+' satellites loaded'+
         (complete ? '' : ' · '+finished+'/'+total+' checks');
+      if (!complete && status.closest('#orbit-intro:not(.failed)')) {
+        status.textContent=source+' · '+progress.querySelector('span').textContent;
+      }
     }
     label.title = details || '';
     label.hidden = false;
@@ -129,6 +133,8 @@ async function install(pack,preserveView = false,onProgress,background=false) {
     onProgress?.('Updating orbit map…');
     if (!view) {
       view = new OrbitMap(canvas,document.getElementById('labels'),maps,visibility);
+      view.onFirstFrame=finishStartup;
+      view.onStartupRenderError=showLoadError;
       let observationSecond;
       view.onTime = (ms,changed) => {
         workspace.updateTime(ms,changed);
@@ -145,7 +151,7 @@ async function install(pack,preserveView = false,onProgress,background=false) {
     view.setMapLayers(layers);
     currentPack = pack;
     workspace.useCatalog(catalog,epoch,preserveView);
-    status.hidden = true;
+    if (!document.getElementById('orbit-intro')) status.hidden=true;
     if (maps.preview && !preserveView) requestAnimationFrame(()=>requestAnimationFrame(()=>void refinePreviews(maps)));
   } catch (error) {
     if (view?.motion !== motion) motion?.dispose();
@@ -154,6 +160,7 @@ async function install(pack,preserveView = false,onProgress,background=false) {
   }
 }
 function showLoadError(error) {
+  startupFailed();
   status.hidden = false;
   status.textContent = 'Could not load map. ' + error.message;
   if (error.previousDesktop) {

@@ -4,7 +4,11 @@
 <meta name="description" content="Orbitarium orbit map. Milky Way by NASA/Goddard Space Flight Center Scientific Visualization Studio. Bright stars from the ESA Hipparcos Catalogue.">
 <title>Orbitarium</title><link rel="icon" href="{{ICON}}">
 <style>{{WORKSPACE_STYLE}}</style></head><body>
+<div id="orbit-intro">
 {{STARTUP}}
+<div id="status" role="status">Loading orbit map…</div>
+<a class="intro-retry" href="">Reload</a>
+</div>
 <main aria-label="Orbitarium map"><canvas id="map" tabindex="0" aria-label="Orbit map" aria-describedby="help"></canvas>
 <canvas id="labels" aria-hidden="true"></canvas></main>
 <section id="orbitarium" aria-label="Orbitarium">
@@ -231,7 +235,7 @@
   </footer>
 </section>
 <p id="help" class="orbit-sr">Drag the left or middle button to orbit. Shift + middle drag pans. Scroll or Ctrl + middle drag zooms. Hover or select a target to show its orbit. Double-click to follow. Escape closes panels or clears selection. Press O or drop an orbit package to open it.</p>
-<div id="status" role="status">Loading orbit map…</div>
+<template id="startup-status-home"></template>
 <script id="map-config" type="application/json">{{CONFIG}}</script>
 <script id="starter-elements" type="application/json">{"records":[],"updated":null}</script>
 <script id="live-data" type="application/json">{{LIVE}}</script>

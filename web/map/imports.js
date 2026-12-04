@@ -170,7 +170,10 @@ export function bindImports(root, {getPack, install, getTime, selectPanel, onPac
   function showProgress(label,fraction) {
     if (fraction == null) progress.removeAttribute('value');
     else progress.value=fraction;
-    report(fraction == null ? label : label+' · '+Math.floor(fraction*100)+'%');
+    const message=fraction == null ? label : label+' · '+Math.floor(fraction*100)+'%';
+    report(message);
+    const opening=document.querySelector('#orbit-intro #status');
+    if (opening && opening.textContent!==message) opening.textContent=message;
   }
 
   function updateMenu() {
@@ -306,6 +309,7 @@ export function bindImports(root, {getPack, install, getTime, selectPanel, onPac
   method.addEventListener('change',() => { report(''); updateMenu(); });
   provider.addEventListener('change',() => { report(''); updateMenu(); });
   async function loadDatabase(preserve=false) {
+    if (!preserve) showProgress('Reading local orbit database…');
     const snapshot=await getSnapshot();
     if (snapshot.active!==baseDigest) {
       const response=await fetch('/api/library/packages/'+snapshot.active,{cache:'no-cache'});
