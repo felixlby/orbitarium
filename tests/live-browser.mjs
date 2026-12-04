@@ -23,7 +23,12 @@ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH || (
 try {
   const page=await browser.newPage(), errors=[], sources=new Set();
   page.on('pageerror',e=>errors.push(e.message));
-  page.on('request',r=>sources.add(new URL(r.url()).hostname));
+  const imageRequests=[];
+  page.on('request',r=>{
+    const url=new URL(r.url());
+    sources.add(url.hostname);
+    if (/^https?:$/.test(url.protocol) && /\.jpg$|\/hipparcos-[^/]+\.json$/.test(url.pathname)) imageRequests.push(url.pathname);
+  });
   // Start with all catalog and image transfers stalled. A real globe frame must still reach WebGL.
   let release;
   const archive=await readFile(new URL('../dist/orbitarium.zip',import.meta.url));
@@ -44,14 +49,35 @@ try {
     await route.continue().catch(()=>{});
   });
   await page.addInitScript(()=>{
-    const draw=WebGL2RenderingContext.prototype.drawElements;
+    const gl=WebGL2RenderingContext.prototype;
+    window.mapTextureSizes=new Set();
+    window.decodedMapSizes=new Set();
+    const decode=HTMLImageElement.prototype.decode;
+    HTMLImageElement.prototype.decode=async function() {
+      await decode.call(this);
+      if (this.naturalWidth===4096 && this.src.startsWith('data:')) decodedMapSizes.add(this.src.length);
+    };
+    for (const name of ['texImage2D','texSubImage2D']) {
+      const upload=gl[name];
+      gl[name]=function(...args) {
+        const image=args.at(-1);
+        if (image?.naturalWidth===4096 && image.src.startsWith('data:')) mapTextureSizes.add(image.src.length);
+        return upload.apply(this,args);
+      };
+    }
+    const arrays=gl.drawArrays;
+    gl.drawArrays=function(mode,first,count) {
+      if (mode===this.POINTS) window.drawnStars=Math.max(window.drawnStars || 0,count);
+      return arrays.call(this,mode,first,count);
+    };
+    const draw=gl.drawElements;
     WebGL2RenderingContext.prototype.drawElements=function(mode,count,...rest) {
       const result=draw.call(this,mode,count,...rest);
       if (this.canvas.id==='map' && mode===this.TRIANGLES && count===128*63*6) window.firstGlobeFrame ??= performance.now();
       return result;
     };
   });
-  await page.goto(remote || 'http://127.0.0.1:'+server.address().port+'/',{waitUntil:'domcontentloaded',timeout:90000});
+  await page.goto(remote || 'http://127.0.0.1:'+server.address().port+'/',{waitUntil:'commit',timeout:90000});
   let previewSelection;
   try {
     await page.waitForFunction(()=>window.firstGlobeFrame && document.querySelector('#status')?.hidden,null,{timeout:45000});
@@ -75,6 +101,14 @@ try {
     assert.equal(await page.locator('[data-catalog-progress] progress').isVisible(),true);
     if (previewSelection) assert.equal(await page.locator('#map').getAttribute('aria-label'),previewSelection);
     console.log('KeepTrack batch loaded while remaining feeds are stalled:',await page.locator('[data-loaded-count]').innerText());
+    await page.waitForFunction(()=>{
+      const payload=id=>document.getElementById(id)?.dataset.mapPayload;
+      return ['earth_4096','earth-night-4096','milkyway-2020-4k'].every(name=>
+        mapTextureSizes.has(payload('map-image-'+name)?.length)) &&
+        decodedMapSizes.has(payload('map-image-moon_4096')?.length) && window.drawnStars===JSON.parse(payload('map-stars')).n;
+    },null,{timeout:60000});
+    assert.deepEqual(imageRequests,[]);
+    console.log('Embedded 4K maps and full star catalog rendered with external image requests stalled.');
   } finally { releaseKeep(); release(); }
   // Intentional stalls above consume providers' timeout budgets on slow software-rendered CI.
   // Verify the real deployment's mirror integrity on an ordinary, uninterrupted page opening.

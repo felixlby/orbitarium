@@ -29,9 +29,6 @@ export async function hostedBundle(folder,worker,licenses) {
   const filename='de440s-'+createHash('sha256').update(full).digest('hex').slice(0,16)+'.json';
   await writeFile(path.join(outdir,filename),full);
   const {stars}=JSON.parse(await readFile(path.join(directory,'hipparcos-v8.json')));
-  const fullStars=JSON.stringify(stars);
-  const starsFile='hipparcos-'+createHash('sha256').update(fullStars).digest('hex').slice(0,16)+'.json';
-  await writeFile(path.join(outdir,starsFile),fullStars);
   const previewStars={units:stars.units};
   const magnitudes=Buffer.from(stars.mag,'base64'), visible=[];
   for (let i=0;i<stars.n;i++) if (magnitudes.readInt16LE(i*2)*stars.units.mag<=4) visible.push(i);
@@ -48,22 +45,26 @@ export async function hostedBundle(folder,worker,licenses) {
   const assets={name:'map-startup-assets',setup(builder) {
     builder.onLoad({filter:/hipparcos-v8\.json$/},()=>({contents:JSON.stringify({stars:previewStars}),loader:'json'}));
     builder.onLoad({filter:/de440s-context\.json$/},()=>({contents:JSON.stringify(startupEphemeris(JSON.parse(full))),loader:'json'}));
-    builder.onResolve({filter:/\/assets\/.+\.jpg$/},async args=>{
-      const file=path.resolve(args.resolveDir,args.path), bytes=await readFile(file);
-      const name=path.parse(file).name+'-'+createHash('sha256').update(bytes).digest('hex').slice(0,16)+'.jpg';
-      await writeFile(path.join(outdir,name),bytes);
-      return {path:'assets/'+name,namespace:'texture-url'};
-    });
+    builder.onResolve({filter:/\/assets\/.+\.jpg$/},args=>({
+      path:'#map-image-'+path.parse(args.path).name,namespace:'texture-url'
+    }));
     builder.onLoad({filter:/.*/,namespace:'texture-url'},args=>({contents:'export default '+JSON.stringify(args.path)}));
   }};
-  const result=await build({entryPoints:[path.join(root,'web/map/main.js')],bundle:true,format:'iife',
-    outdir,entryNames:'map',metafile:true,target:'es2020',minify:true,legalComments:'inline',
+  const result=await build({entryPoints:[path.join(root,'web/map/main.js')],bundle:true,write:false,format:'iife',
+    target:'es2020',minify:true,legalComments:'inline',
     plugins:[assets,localThree],banner:{js:'/*! '+licenses.join('\n')+' */'},
     define:{ORBIT_WORKER_SOURCE:JSON.stringify(worker),ORBIT_PREVIEWS:JSON.stringify(previews),
-      ORBIT_FULL_STARS:JSON.stringify('assets/'+starsFile),ORBIT_FULL_EPHEMERIS:JSON.stringify('assets/'+filename)}});
-  const entry=Object.keys(result.metafile.outputs)[0];
-  const version=createHash('sha256').update(await readFile(entry)).digest('hex').slice(0,16);
-  return `<script defer src="assets/${path.basename(entry)}?v=${version}" onerror="document.getElementById('status').textContent='Map download failed. Reload to retry.'"></script>`;
+      ORBIT_FULL_STARS:JSON.stringify('#map-stars'),ORBIT_FULL_EPHEMERIS:JSON.stringify('assets/'+filename)}});
+  // Start the viewer as soon as its bytes arrive. Each following element becomes
+  // available atomically as the HTML parser reaches the end of its start tag.
+  const html=['<script>'+result.outputFiles[0].text.replaceAll(/<\/script/gi,'<\\/script')+'</script>'];
+  const payload=(id,value)=>html.push('<div hidden id="'+id+'" data-map-payload="'+value+'"></div>');
+  payload('map-stars',JSON.stringify(stars).replaceAll('&','&amp;').replaceAll('"','&quot;'));
+  for (const name of ['earth_4096','milkyway-2020-4k','earth-night-4096','moon_4096','earth-day-8192','earth-night-8192']) {
+    const jpeg=await readFile(path.join(directory,name+'.jpg'));
+    payload('map-image-'+name,'data:image/jpeg;base64,'+jpeg.toString('base64'));
+  }
+  return html.join('\n');
 }
 
 // Both the 16-day DE440 blocks and weekly attitude knots start on this grid.

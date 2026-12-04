@@ -1,3 +1,5 @@
+import { imagerySource } from './imagery-source.js';
+
 // Request the next level when the preview's equatorial texels are wider than a device pixel.
 export function refineEarthImagery(view) {
   const {assets, renderer, camera, bodies} = view;
@@ -17,8 +19,7 @@ async function replaceTextures(view) {
   for (const [key, detail, channel] of [['earth','earthDetail','map'], ['night','nightDetail','emissiveMap']]) {
     if (!assets[detail]) continue;
     const image = new Image();
-    image.src = assets[detail];
-    try { await image.decode(); }
+    try { image.src = await imagerySource(assets[detail]); await image.decode(); }
     catch { view.retryEarthAt = performance.now() + 60000; continue; }
     assets[key] = image;
     assets[detail] = null;

@@ -1,3 +1,4 @@
+import { imagerySource } from './imagery-source.js';
 import { OrbitMotion } from '../orbits/motion.js';
 import { OrbitCatalog } from '../orbits/catalog.js';
 import { OrbitMap } from './view.js';
@@ -81,7 +82,7 @@ const imports = bindImports(root,{
 });
 if (matchMedia('(min-width:900px)').matches) workspace.selectPanel('targets');
 async function texture(url,priority='auto') {
-  const img=new Image(); img.fetchPriority=priority; img.src=url; await img.decode(); return img;
+  const img=new Image(); img.fetchPriority=priority; img.src=await imagerySource(url); await img.decode(); return img;
 }
 const urls={earth,night,moon,sky:skyMap};
 const previews=typeof ORBIT_PREVIEWS==='undefined' ? null : ORBIT_PREVIEWS;
@@ -90,16 +91,14 @@ const assets=Promise.all(Object.entries(previews || urls).map(async ([key,url])=
 
 async function refineStars() {
   try {
-    const response=await fetch(ORBIT_FULL_STARS,{priority:'low'});
-    if (!response.ok) return;
-    view.sky.setStars(await response.json());
+    view.sky.setStars(JSON.parse(await imagerySource(ORBIT_FULL_STARS)));
     view.sky.setFrame(view.catalog.world.S);
     view.setSkyAppearance(skyAppearance);
   } catch { /* The bright stars remain visible if the full star catalog cannot load. */ }
 }
 async function refinePreviews(maps) {
   if (typeof ORBIT_FULL_STARS!=='undefined') void refineStars();
-  for (const key of Object.keys(urls)) {
+  for (const key of ['earth','sky','night','moon']) {
     try {
       const image=await texture(urls[key],'low');
       const material=view.bodies.earth.material;
