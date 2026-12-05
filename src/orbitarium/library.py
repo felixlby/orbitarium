@@ -230,10 +230,12 @@ def save_sidecars(db,folder,info):
     put(db,"edition",compact(info))
 
 
-def commit_catalog(blob,folder,info):
+def commit_catalog(blob,folder,info,*,previous_digest=None):
     digest,_=package_info(blob)
     with connection() as db:
         db.execute("BEGIN IMMEDIATE")
+        if previous_digest is not None and meta(db)["published"]!=previous_digest:
+            raise ValueError("The published catalog changed during preparation. Retry against the current edition.")
         save_sidecars(db,folder,info)
         save_package(db,blob,digest,"Published catalog")
         put(db,"published",digest)

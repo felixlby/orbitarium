@@ -258,27 +258,26 @@ def run_node(args, *, payload=None):
 
 def install_catalog(info,folder,previous=None):
     with library.connection() as db:
-        edition=json.loads(library.meta(db).get("edition","{}"))
+        state=library.meta(db)
+        edition=json.loads(state.get("edition","{}"))
         if edition.get("built") and info["built"] < edition["built"]:
             raise ChannelError("Publisher offered an older edition. The current local edition was retained.")
-        if previous is None and edition.get("revision")==info["revision"] and library.meta(db).get("mapBuilt")==info["built"]:
+        if previous is None and edition.get("revision")==info["revision"] and state.get("mapBuilt")==info["built"]:
             library.put(db,"edition",json.dumps(info))
             return
     with tempfile.TemporaryDirectory(dir=STORE) as temp:
         out=Path(temp)
         args=["scripts/build_site.mjs","--pack-only","--data",str(folder),"--out",str(out/"index.html")]
         if previous is None:
-            with library.connection() as db:
-                previous=out/"previous.zip"
-                previous.write_bytes(db.execute("SELECT content FROM packages WHERE hash=?",
-                                     (library.meta(db)["published"],)).fetchone()[0])
+            previous=out/"previous.zip"
+            previous.write_bytes(library.read_package(state["published"]))
         args+=["--previous-package",str(previous)]
         tle=library.read_sidecar("seed","keeptrack-catalog.js")
         if tle:
             (out/"keeptrack-catalog.js").write_bytes(tle)
             args+=["--leo-catalog",str(out/"keeptrack-catalog.js")]
         run_node(args)
-        library.commit_catalog((out/"orbitarium.zip").read_bytes(),folder,info)
+        library.commit_catalog((out/"orbitarium.zip").read_bytes(),folder,info,previous_digest=state["published"])
 
 
 @lru_cache(maxsize=1)
