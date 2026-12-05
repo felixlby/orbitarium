@@ -15,7 +15,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,7 +25,58 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: node scripts/build_site.mjs --hosted --package dist/orbitarium.zip --out build/pages/index.html
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Open durable public forecast archive
+        run: |
+          store="$RUNNER_TEMP/orbit-forecast-archive"
+          echo "FORECAST_STORE=$store" >> "$GITHUB_ENV"
+          remote=$(git ls-remote --heads origin refs/heads/official-forecasts)
+          if [ -n "$remote" ]; then
+            git fetch --no-tags --depth=1 origin refs/heads/official-forecasts
+            git worktree add --detach "$store" FETCH_HEAD
+          else
+            git worktree add --orphan -b official-forecasts "$store"
+          fi
+      - name: Restore previous official products
+        run: python scripts/hosted_mission_store.py restore "$FORECAST_STORE" --history
+      - name: Install mission readers
+        if: github.event_name != 'push'
+        run: python -m pip install -r requirements.txt
+      - name: Fetch verified DE440s kernel for mission SPKs
+        if: github.event_name != 'push'
+        run: |
+          mkdir -p "$HOME/JPLDE"
+          sha=$(python -c "import json;print(json.load(open('web/assets/de440s-context.json'))['kernel_sha256'])")
+          if curl -fL --max-time 100 --retry 1 -o "$RUNNER_TEMP/de440s.bsp" https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440s.bsp && echo "$sha  $RUNNER_TEMP/de440s.bsp" | sha256sum -c -; then
+            mv "$RUNNER_TEMP/de440s.bsp" "$HOME/JPLDE/de440s.bsp"
+          else
+            echo "::warning::DE440s unavailable. Existing SPICE products are retained while other sources refresh."
+          fi
+      - name: Refresh official mission products
+        if: github.event_name != 'push'
+        run: |
+          if ! timeout --kill-after=20s 13m python -B -I scripts/refresh_mission_orbits.py; then
+            echo "::warning::Official refresh did not finish successfully. Checkpointing completed products and retaining previous coverage for other sources."
+          fi
+      - name: Save official forecasts outside the browser bundle
+        run: |
+          python scripts/hosted_mission_store.py checkpoint "$FORECAST_STORE"
+          git -C "$FORECAST_STORE" add --all
+          if ! git -C "$FORECAST_STORE" diff --cached --quiet; then
+            git -C "$FORECAST_STORE" -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -m "Archive observed official orbit products"
+            git -C "$FORECAST_STORE" push origin HEAD:refs/heads/official-forecasts
+          fi
+      - name: Build hosted map with current official orbits
+        run: |
+          package=dist/orbitarium.zip
+          if [ -f "$FORECAST_STORE/index.json" ]; then
+            package=build/updated/orbitarium.zip
+            python scripts/export_library.py --out "$package"
+          fi
+          node scripts/build_site.mjs --hosted --package "$package" --out build/pages/index.html
       - name: Assemble public site
         run: |
           mkdir public

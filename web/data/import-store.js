@@ -42,10 +42,10 @@ export function encodeArc(row) {
   const track=row.track, dtype=track.segments[0].rv instanceof Float32Array?'f32':'f64';
   return {...row,track:{center:track.center,dtype,segments:track.segments.map(seg=>({
     t0_ms:seg.t0_ms,n:seg.n,step_s:seg.step_s,src:seg.src,quality:seg.quality,join_before:seg.join,
-    jump_km:seg.jump_km,rv:base64(seg.rv),sigma_km:seg.sigma && base64(seg.sigma)
+    jump_km:seg.jump_km,rv:base64(seg.rv),sigma_km:seg.sigma && base64(seg.sigma),product:seg.product
   }))}};
 }
-export function decodeArc(row) { return {...row,track:checkedTrack(row.track,row.id)}; }
+export function decodeArc(row) { return {...row,track:checkedTrack(row.track,row.id,row.retrieved)}; }
 export function saveArc(scope,row) {
   return writeRecords({scope,source:row.source,arcs:[encodeArc(row)]});
 }

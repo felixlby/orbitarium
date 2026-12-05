@@ -11,6 +11,21 @@ import { SatelliteHalos, haloExtent } from './satellite-halos.js';
 
 // Compress bright highlights so high display exposures still have usable range.
 const bodyExposure=0.75;
+// Same unphased disk brightness used by the map markers. Keep the orbit
+// legible through eclipse, compressing the flux range from LEO to deep space.
+export function orbitLineStrength(flux) {
+  return flux>0 ? .16+.84/(1+(4e-14/flux)**.24) : .16;
+}
+
+function reflectedLight(x,y,z,earth,sun) {
+  const distanceSq=(sun.x-x)**2+(sun.y-y)**2+(sun.z-z)**2;
+  const lit=sunlightFraction(x-earth.x,y-earth.y,z-earth.z,sun.x-earth.x,sun.y-earth.y,sun.z-earth.z);
+  return assumedGeometricAlbedo*lit*(AU_KM/RE_KM)**2/distanceSq;
+}
+
+function diskFlux(light,diameter,x,y,z,eye) {
+  return light*(diameter/(2000*RE_KM))**2/((eye.x-x)**2+(eye.y-y)**2+(eye.z-z)**2);
+}
 const bodyExposureShader=`
   float bodyExposure(float light) {
     float value=sqrt(max(light,0.0)*${bodyExposure});
@@ -57,6 +72,7 @@ export class MapMarkers {
     this.signal=new Float64Array(this.rows.length);
     this.diameters=Float32Array.from(this.rows,t=>diameterOf(t) ?? 0);
     this.labelOrder=[];
+    this.trailIds=[];
     this.widths=new Map();
     this.geometry = new THREE.BufferGeometry();
     this.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.positions.length),3).setUsage(THREE.DynamicDrawUsage));
@@ -140,6 +156,13 @@ export class MapMarkers {
       if (this.valid[i]) apply(rotation,this.positions,this.positions,3*i,3*i);
     }
   }
+  orbitStrength(target,bodies,eye) {
+    const i=this.index.get(target.id), j=3*i;
+    if (!this.valid[i]) return orbitLineStrength(0);
+    const x=this.positions[j], y=this.positions[j+1], z=this.positions[j+2];
+    const light=reflectedLight(x,y,z,bodies.earth.position,bodies.light.position);
+    return orbitLineStrength(diskFlux(light,this.diameters[i] || 3,x,y,z,eye));
+  }
   updateColors(targets) {
     const colors = this.geometry.attributes.color;
     const color = new THREE.Color();
@@ -215,14 +238,9 @@ export class MapMarkers {
       let receivedLight=0, signal=0;
       if (physical || measureSignal) {
         const x=this.positions[j], y=this.positions[j+1], z=this.positions[j+2];
-        const sx=sun.x-x, sy=sun.y-y, sz=sun.z-z;
-        const sunDistanceSq=sx*sx+sy*sy+sz*sz;
-        const lit=sunlightFraction(x-earth.x,y-earth.y,z-earth.z,sun.x-earth.x,sun.y-earth.y,sun.z-earth.z);
-        receivedLight=assumedGeometricAlbedo*lit*(AU_KM/RE_KM)**2/sunDistanceSq;
+        receivedLight=reflectedLight(x,y,z,earth,sun);
         if (measureSignal) {
-          const ex=camera.position.x-x, ey=camera.position.y-y, ez=camera.position.z-z;
-          const rangeSq=ex*ex+ey*ey+ez*ez;
-          const flux=receivedLight*(diameter/(2000*RE_KM))**2/rangeSq;
+          const flux=diskFlux(receivedLight,diameter,x,y,z,camera.position);
           signal=flux>0 ? 1/(1+4e-14/flux) : 0;
         }
       }
@@ -318,7 +336,7 @@ export class MapMarkers {
     };
     const placeTarget=(i,active)=>place(this.rows[i],this.screen[2*i],this.screen[2*i+1],
       Math.max(active ? 5 : 3.5,this.pixelDiameter.getX(i)/2+2),active);
-    const active = new Set([...this.referenceIds,selected,hovered].filter(Boolean));
+    const active = new Set([...this.referenceIds,selected,hovered,...this.trailIds].filter(Boolean));
     for (const id of active) if (this.index.has(id)) placeTarget(this.index.get(id),true);
     for (const {tag,x,y,radius} of this.bodyLabels) place(tag,x,y,radius,true);
     const limit=this.visibility.maxLabels==='auto' ? Math.max(12,Math.min(48,Math.round(width/30))) :

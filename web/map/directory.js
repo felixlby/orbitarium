@@ -4,6 +4,8 @@ import { QUALITY } from '../model.js';
 import { stationSolution } from '../orbits/station-modules.js';
 import { orbitCoverage } from '../orbits/catalog.js';
 import { preference, savePreference } from './preferences.js';
+import { missionNames, satellitePurpose } from './label-priority.js';
+import { productFields,productTimeText } from '../data/mission-product.js';
 
 const SWATCHES = {
   Silver:'#e4e6ed', Slate:'#aab8c7', Ice:'#88b6d2', Blue:'#7299dc',
@@ -13,6 +15,19 @@ const SWATCHES = {
 };
 const PAGE = 36;
 const text = escapeHtml;
+const groupingModes = ['source','orbit','type','purpose'];
+const typeNames = {payload:'Satellites / payloads',rocket_body:'Rocket bodies',debris:'Debris',
+  other:'Other objects',unknown:'Unknown type'};
+const elementTypes = {payload:'payload',inactivePayload:'payload',rocketBody:'rocket_body',debris:'debris'};
+
+function typeOf(target) {
+  const explicit = typeof target.obj_type === 'string' ? target.obj_type.toLowerCase() : '';
+  if (explicit && explicit !== 'unknown' && Object.hasOwn(typeNames,explicit)) return typeNames[explicit];
+  for (const type of [target.sat?.category,target.category,target.alternate?.sat?.category]) {
+    if (Object.hasOwn(elementTypes,type)) return typeNames[elementTypes[type]];
+  }
+  return typeNames.unknown;
+}
 
 function orbitOf(target, world) {
   if (!target.sat) return world.regimes.get(target.regime)?.label || 'Other';
@@ -39,7 +54,7 @@ export function bindDirectory(root, getView, revealInspector) {
   const groupColors=pairs('groupColors',paletteColor), overrides=pairs('colors',paletteColor);
   const orbitGroups=pairs('orbitGroups',boolean), orbitTargets=pairs('orbitTargets',boolean);
   const hidden=new Set(Array.isArray(saved.hidden) ? saved.hidden : []), folds=new Map(), limits=new Map();
-  mode.value=saved.groupBy==='orbit' ? 'orbit' : 'source';
+  mode.value=groupingModes.includes(saved.groupBy) ? saved.groupBy : 'source';
   function remember() {
     savePreference('directory',{groupBy:mode.value,groupColors:[...groupColors],colors:[...overrides],hidden:[...hidden],
       orbitGroups:[...orbitGroups],orbitTargets:[...orbitTargets]});
@@ -53,7 +68,7 @@ export function bindDirectory(root, getView, revealInspector) {
     for (const row of rows.values()) {
       let value=orbitTargets.get(row.target.id);
       if (value===undefined) {
-        for (const [key,on] of orbitGroups) if (key===row.sourceKey || key===row.orbitKey) value=on;
+        for (const [key,on] of orbitGroups) if (row.groupKeys.includes(key)) value=on;
       }
       row.target.orbitEnabled=value;
       if (value && !row.target.hidden && (row.target.track || row.target.sat)) pinned.push(row.target);
@@ -105,11 +120,11 @@ export function bindDirectory(root, getView, revealInspector) {
   function syncDisclosure() {
     details.hidden=collapsed;
     inspector.dataset.collapsed=String(collapsed);
-    const title=collapsed ? 'Expand Inspector' : 'Collapse Inspector';
+    const title=collapsed ? 'Expand Introduction' : 'Collapse Introduction';
     disclosure.setAttribute('aria-expanded',String(!collapsed));
     disclosure.setAttribute('aria-label',title);
     disclosure.title=title;
-    find('#orbit-preview-inspector').textContent=collapsed && selected ? selected.target.name : 'Inspector';
+    find('#orbit-preview-inspector').textContent=collapsed && selected ? selected.target.name : 'Introduction';
   }
   disclosure.addEventListener('click',()=>{
     collapsed=!collapsed;
@@ -146,9 +161,14 @@ export function bindDirectory(root, getView, revealInspector) {
       coverage = stamp(segment.t0_ms) + ' → ' + stamp(segment.t1_ms);
       solution = [segment.src,
         QUALITY[segment.quality] || segment.quality,center+'-centered ICRF samples'].filter(Boolean).join(' · ');
+      if (segment.product) {
+        const product = segment.product;
+        solution += ' · '+product.id+' · '+productFields.map(([label,key])=>label+' '+productTimeText(product[key])).join(' · ');
+      }
     } else {
       coverage = 'No trajectory at this time · ' + (nearestMs == null ? 'No samples available' : 'Nearest sample ' + stamp(nearestMs));
     }
+    if (target.archivedCatalogUtc) coverage+=' · Historical catalog identity from '+target.archivedCatalogUtc;
     find('[data-target-coverage]').textContent = coverage;
     const field = find('[data-target-solution]');
     field.parentElement.hidden = !solution;
@@ -185,6 +205,7 @@ export function bindDirectory(root, getView, revealInspector) {
     const html = [];
     let openedFirst = false, matches = 0;
     for (const [name,members] of groups[mode.value]) {
+      if ((mode.value==='type' || mode.value==='purpose') && !members.length) continue;
       const hits = terms.length ? members.filter(row => terms.every(term => row.search.includes(term))) : members;
       if (terms.length && !hits.length) continue;
       const key = keyOf(name), id = 'map-target-group-' + html.length, limit = limits.get(key) || PAGE;
@@ -292,16 +313,20 @@ export function bindDirectory(root, getView, revealInspector) {
   return {
     closePalette, showSelection, updateInspector,
     useCatalog(catalog) {
-      groups = {source:new Map(Object.values(DIRECTORY_SOURCES).map(name => [name,[]])),orbit:new Map()};
+      groups = {source:new Map(Object.values(DIRECTORY_SOURCES).map(name => [name,[]])),orbit:new Map(),
+        type:new Map(Object.values(typeNames).map(name=>[name,[]])),
+        purpose:new Map(Object.values(missionNames).map(name=>[name,[]]))};
       rows = new Map();
       for (const target of catalog.targets) {
-        const source = DIRECTORY_SOURCES[target.source] || target.source, orbit = orbitOf(target,catalog.world);
+        const source = DIRECTORY_SOURCES[target.source] || target.source, orbit = orbitOf(target,catalog.world), type = typeOf(target);
+        const purpose = missionNames[satellitePurpose(target)];
         const identifier = target.norad ? 'NORAD ' + target.norad : target.horizons_id ? 'Horizons ' + target.horizons_id : target.ssc_id ? 'SSCWeb ' + target.ssc_id : target.id;
-        const row = {target,source,orbit,sourceKey:'source:'+source,orbitKey:'orbit:'+orbit,identifier,defaultColor:target.color,
-          search:[target.name,identifier,source,orbit,target.id,target.cospar].join(' ').toLowerCase()};
+        const row = {target,source,orbit,type,purpose,identifier,defaultColor:target.color,
+          search:[target.name,identifier,source,orbit,type,purpose,target.id,target.cospar].join(' ').toLowerCase()};
+        row.groupKeys=groupingModes.map(mode=>mode+':'+row[mode]);
         rows.set(target.id,row);
         target.hidden = hidden.has(target.id);
-        for (const key of ['source','orbit']) {
+        for (const key of groupingModes) {
           if (!groups[key].has(row[key])) groups[key].set(row[key],[]);
           groups[key].get(row[key]).push(row);
         }

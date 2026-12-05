@@ -34,7 +34,7 @@ export function readTle(line1, line2, rawName) {
     periodMinutes: 1440 / Number(line2.slice(52, 63)), name: String(rawName ?? '').trim() || 'NORAD ' + catalogId};
 }
 
-function category(row, name) {
+export function elementCategory(row, name) {
   const type = String(row.type ?? row.OBJECT_TYPE ?? '').toUpperCase();
   if (type === '1' || type === 'PAYLOAD')
     return ['+', 'P', 'B', 'S', 'X'].includes(row.status ?? row.OPS_STATUS_CODE) ? 'payload' : 'inactivePayload';
@@ -71,7 +71,7 @@ function* parseBatches(text) {
       sat.synchronous = Math.abs(sat.periodMinutes / 1436.07 - 1) <= 0.02;
       sat.inclination = sat.satrec.inclo * 180 / Math.PI;
       sat.polar = Math.abs(sat.inclination - 90) <= 10;
-      sat.category = category(row, sat.name);
+      sat.category = elementCategory(row, sat.name);
       if (records.has(sat.catalogId)) duplicates++;
       mergeRecord(records, sat);
     } catch (error) { reject(location, error.message); }

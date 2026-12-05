@@ -21,13 +21,14 @@ const core = json('context.json'), manifest = json('manifest.json'), catalog = j
 const s = new Float64Array(6); sampleTrack(decodeTrack(core.sun.track),t,s);
 const len = Math.hypot(...s.slice(0,3)), x = s[0]/len, y = s[2]/len, z = -s[1]/len;
 const c = Math.cos(.68), sn = Math.sin(.68), dx = c*x+sn*z, dz = -sn*x+c*z, h = Math.hypot(dx,dz);
-const tracks = {}, rows = catalog.targets.filter(r => r.orbit?.kind === 'tle').slice(0,100);
+const tracks = {}, rows = catalog.targets.filter(r => r.orbit?.file === 'tle.json').slice(0,100);
 for (const [i,source] of ['catalog','horizons','sscweb','request'].entries()) {
   const id = 'probe-'+source, offset = (i-1.5)*.45, scale = 6378.137;
   const pos = [(1.9*dx+offset*dz/h)*scale, -(1.9*dz-offset*dx/h)*scale, 1.9*y*scale];
   const rv = Float64Array.from([...pos,0,.01,0,...pos,0,.01,0]);
   tracks[id] = {dtype:'f64',center:'earth',segments:[{t0_ms:t-3600000,n:2,step_s:7200,rv:Buffer.from(rv.buffer).toString('base64'),src:source,quality:'ref'}]};
-  rows.unshift({id,name:id,source,updated_utc:new Date(t).toISOString(),regime:'OTHER',orbit:{kind:'samples',file:'probe.json',key:id}});
+  rows.unshift({id,name:id,source,obj_type:['payload','rocket_body','debris','OTHER'][i],updated_utc:new Date(t).toISOString(),
+    regime:'OTHER',orbit:{kind:'samples',file:'probe.json',key:id}});
 }
 const fixtureFiles = {};
 // Place two stationary probes on opposite sides of the globe, separated horizontally on screen.
@@ -312,13 +313,15 @@ try {
   assert.ok(sat); await point(sat); await page.waitForFunction(()=>window.mapLines===2);
   const xy = await page.evaluate(n=>window.mapLabels[n],sat); await page.mouse.dblclick(...xy);
   assert.equal(await page.locator('#map').getAttribute('aria-label'),'Orbit map · '+sat);
-  await page.waitForFunction(n=>{
-    const ring = window.mapCenters[n];
-    return ring && Math.hypot(ring.x-550,ring.y-380)<2;
-  },sat,{timeout:4000});
-  const rings = await page.evaluate(()=>({count:window.mapRings.length,labels:Object.keys(window.mapLabels).length,
-    selected:window.mapRings.find(r=>Math.hypot(r.x-550,r.y-380)<2 && r.r>=5)}));
-  assert.ok(rings.count>=rings.labels && rings.selected,'labels and focused satellite carry rings');
+  const rings = await (await page.waitForFunction(n=>{
+    const selected=window.mapCenters[n], canvas=document.getElementById('map');
+    // Inspect the text and its associated circle in one completed frame. A
+    // new worker frame can clear both while Playwright reads the next result.
+    if (!window.mapLabels[n] || !window.mapRings.includes(selected) ||
+        Math.hypot(selected.x-canvas.clientWidth/2,selected.y-canvas.clientHeight/2)>=2) return null;
+    return {count:window.mapRings.length,labels:Object.keys(window.mapLabels).length,selected};
+  },sat,{timeout:4000})).jsonValue();
+  assert.ok(rings.count>=rings.labels && rings.selected.r>=5,'labels and focused satellite carry rings');
   assert.equal(rings.selected.color,catalog.regimes.find(r=>r.key===rows.find(r=>r.name===sat).regime)?.color.toLowerCase() ?? catalog.regimes.find(r=>r.key==='OTHER').color.toLowerCase());
 
   const button = name => page.getByRole('button',{name,exact:true});
@@ -359,15 +362,15 @@ try {
   await page.waitForFunction(()=>!window.mapLabels['probe-request'] && window.mapLines===0);
   await button('Show probe-request').click();
   await page.waitForFunction(()=>window.mapCenters['probe-request']?.color==='#e8be79' && window.mapLines===2);
-  await button('Collapse Inspector').click();
+  await button('Collapse Introduction').click();
   assert.equal(await page.locator('#orbit-inspector-details').isVisible(),false);
   assert.equal(await page.locator('#map').getAttribute('aria-label'),'Orbit map · probe-request');
   assert.equal(await page.locator('#orbit-preview-inspector').innerText(),'probe-request');
-  await button('Expand Inspector').click();
+  await button('Expand Introduction').click();
   assert.equal(await page.locator('[data-target-name]').innerText(),'probe-request');
   await button('Use group color').click();
   await page.waitForFunction(()=>window.mapCenters['probe-request']?.color!=='#e8be79');
-  await button('Close Inspector').click();
+  await button('Close Introduction').click();
   await button('Close Targets').click();
   const ring=await slider.boundingBox(), center=ring.x+ring.width/2;
   await slider.focus();
@@ -377,7 +380,12 @@ try {
   await page.mouse.move(center,ring.y+ring.height-19);
   await page.mouse.down(); await page.mouse.move(center-16,ring.y+ring.height-19,{steps:4}); await page.mouse.up();
   const delta=Number(await slider.inputValue())-prior;
-  assert.ok(Math.abs(delta-16*7*86400/(ring.width-26))<5,'drag distance follows the seven-day visible window');
+  assert.ok(Math.abs(delta-16*7*86400/(ring.width-26)/4)<5,'drag distance follows the seven-day visible window');
+  const clickX=Math.round(center+.24*(ring.width-26)), paused=Number(await slider.inputValue());
+  await page.mouse.click(clickX,ring.y+ring.height-19);
+  const arcOffset=Math.asin(2*Math.sin(Math.PI/3)*(clickX-center)/(ring.width-26))/(2*Math.PI/3);
+  assert.ok(Math.abs(Number(await slider.inputValue())-paused-arcOffset*7*86400)<5,'click follows the perspective scale');
+  assert.match(await page.locator('.orbit-year-axis').evaluate(canvas=>getComputedStyle(canvas).maskImage),/gradient/);
   assert.ok(await page.evaluate(()=>Object.keys(window.axisTicks).some(label=>/^\d+ \w{3}$/.test(label))));
   assert.ok(Math.abs(ring.x+await page.evaluate(()=>window.playheadX)-await page.evaluate(()=>innerWidth/2))<1);
   const clock = page.locator('[data-clock]');
@@ -422,8 +430,28 @@ try {
   await perTarget.click();
   assert.equal(await perTarget.getAttribute('aria-pressed'),'true');
   await page.waitForFunction(()=>window.mapLines>0 && window.mapBatches===0);
+  const previousLabelLimit = await page.evaluate(()=>window.Orbitarium.getSatelliteVisibility().maxLabels);
+  await page.evaluate(()=>window.Orbitarium.setSatelliteVisibility({maxLabels:0}));
+  await page.waitForFunction(()=>window.mapLines>0 && window.mapLabels['probe-request'] &&
+    window.mapCenters['probe-request']?.r>=5);
+  assert.equal(await page.locator('#map').getAttribute('aria-label'),'Orbit map');
+  await page.evaluate(maxLabels=>window.Orbitarium.setSatelliteVisibility({maxLabels}),previousLabelLimit);
+  const grouping=page.locator('[data-group-mode]');
+  await grouping.selectOption('type');
+  assert.match(await perTarget.locator('xpath=ancestor::section[@data-group][1]').locator('.orbit-group-toggle').innerText(),/Other objects/);
+  const otherTrails=button('Orbit · Other objects');
+  assert.equal(await otherTrails.getAttribute('aria-pressed'),'true');
+  await otherTrails.click();
+  assert.equal(await perTarget.getAttribute('aria-pressed'),'false');
+  await otherTrails.click();
+  await page.reload(); await ready();
+  assert.equal(await grouping.inputValue(),'type');
+  for (const [type,target] of [['Rocket bodies','probe-horizons'],['Debris','probe-sscweb'],['Satellites / payloads','probe-catalog']]) {
+    await search.fill(type);
+    assert.equal(await page.locator(`[data-target-id="${target}"]`).isVisible(),true);
+  }
   await search.fill('');
-  await page.locator('[data-group-mode]').selectOption('source');
+  await grouping.selectOption('source');
   const tleGroup=button('Orbit · TLE catalogs');
   await tleGroup.click();
   await page.waitForFunction(()=>window.mapBatches===4);
@@ -456,9 +484,10 @@ try {
   await page.waitForFunction(()=>window.mapLines===0);
 
   await settingsPanel.click();
-  await page.getByRole('button',{name:'Satellites',exact:true}).click();
+  await page.getByRole('button',{name:'Display',exact:true}).click();
   await page.getByLabel('Display mode').selectOption('physical');
   assert.equal(await page.locator('[name="brightness"]').count(),0);
+  await button('Appearance').click();
   assert.ok(await page.locator('[name="haloBrightness"]').isVisible());
   const haloSlider=page.locator('[name="haloSize"]');
   await page.locator('[name="bodyScale"]').fill('100');
@@ -470,7 +499,7 @@ try {
   await haloSlider.fill('6.25');
   assert.equal(await page.evaluate(()=>window.Orbitarium.getSatelliteVisibility().haloSize),6.25);
   assert.ok(await page.locator('[name="markerSizePx"]').isHidden());
-  await button('Layers').click();
+  await button('Sky & map').click();
   await page.locator('input[name="borders"]').check();
   await page.waitForFunction(()=>window.mapBatches===1);
   await page.locator('input[name="placeNames"]').check();
@@ -490,17 +519,37 @@ try {
   await button('Observe').click();
   await button('Pick on Earth').click();
   await page.mouse.click(550,400);
-  await page.waitForFunction(()=>document.querySelector('[data-site]').textContent.includes('WGS84'));
-  assert.match(await page.locator('[data-angles]').textContent(),/Select a satellite/);
-  const site=await page.locator('[data-site]').textContent();
+  await page.waitForFunction(()=>document.querySelector('[data-site]').textContent.includes('EGM96'));
+  assert.equal(await page.locator('[data-observer-panel] [data-angles]').count(),0);
+  const coordinates=await page.locator('[data-lat]').inputValue();
+  await page.locator('[data-site-name]').fill('Summit');
+  await page.locator('[data-altitude]').fill('1680');
+  await button('Save named site').click();
+  await page.locator('[data-site-name]').fill('Southern site');
+  await page.locator('[data-lat]').fill('-75');
+  await page.locator('[data-altitude]').fill('12');
+  await button('Save named site').click();
   await page.reload(); await ready();
   await button('Observe').click();
-  assert.equal(await page.locator('[data-site]').textContent(),site);
+  assert.equal(await page.locator('[data-saved-sites]').inputValue(),'Southern site');
+  await page.locator('[data-saved-sites]').selectOption('Summit');
+  assert.equal(await page.locator('[data-lat]').inputValue(),coordinates);
+  assert.equal(await page.locator('[data-altitude]').inputValue(),'1680');
   await targetsPanel.click(); await search.fill('probe-request'); await requestRow.click();
-  await button('Observe').click();
   await page.waitForFunction(()=>document.querySelector('[data-angles]').textContent.includes('Az '));
-  await page.locator('[data-next]').click();
-  await page.waitForFunction(()=>/Peak|No geometric pass|No trajectory coverage/.test(document.querySelector('[data-pass]').textContent));
+  assert.match(await page.locator('[data-observing-site]').textContent(),/Summit.*1680 m/);
+  const skyBox=await page.locator('[data-pass-sky]').boundingBox();
+  assert.ok(skyBox.width>0 && Math.abs(skyBox.width-skyBox.height)<1);
+  await page.waitForFunction(()=>/Maximum|No .*pass|No trajectory coverage/i.test(document.querySelector('[data-pass]').textContent));
+  for (const layer of ['footprint','track','coverage']) {
+    const toggle=page.locator('[data-ground-layer="'+layer+'"]');
+    await toggle.click(); assert.equal(await toggle.getAttribute('aria-pressed'),'true');
+  }
+  await page.waitForFunction(()=>window.mapBatches>=3);
+  await page.locator('.orbit-sources > summary').click();
+  await page.waitForFunction(()=>document.querySelector('[data-selected-source]').textContent.includes('probe-request'));
+  assert.match(await page.locator('[data-sources-content]').textContent(),/Hipparcos/);
+  await page.locator('.orbit-sources > summary').click();
   await page.locator('.observer-calc summary').click();
   await page.locator('[data-diameter]').fill('3');
   assert.match(await page.locator('[data-mag]').textContent(),/Estimated V · .*\d/);

@@ -17,7 +17,7 @@ export function changeSkyAppearance(current,settings) {
 const palette = [[-0.3,0xb4caff],[0,0xe3ebff],[0.65,0xfff4de],[1.4,0xffcf9f],[2,0xffac80]]
   .map(([index,hex])=>[index,new THREE.Color(hex)]);
 
-function starColor(index,color) {
+export function starColor(index,color) {
   if (index===-32768) return color.setRGB(1,1,1);
   const bv=THREE.MathUtils.clamp(index/1000,palette[0][0],palette.at(-1)[0]);
   const hi=palette.findIndex(([v])=>v>=bv);

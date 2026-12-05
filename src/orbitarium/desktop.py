@@ -35,10 +35,49 @@ PORT = 8766
 FILE = re.compile(r"(?:core|catalog|targets-[a-z0-9-]+)\.js")
 SERIAL = threading.Lock()
 PUBLISH_LOCK = threading.Lock()
+MISSION_LOCK = threading.Lock()
+mission_status = {"running": False}
 
 
 class ChannelError(ValueError):
     pass
+
+
+def start_mission_refresh():
+    with MISSION_LOCK:
+        if mission_status["running"]:
+            return dict(mission_status)
+        mission_status.clear()
+        mission_status["running"] = True
+
+    def run():
+        folder = ROOT / "build" / "neocp-helper-venv"
+        venv = folder / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        python = venv if venv.is_file() else Path(sys.executable).with_name(
+            "python.exe" if sys.executable.endswith("pythonw.exe") else Path(sys.executable).name)
+        try:
+            process = subprocess.run(
+                [str(python), "-B", "-I", str(ROOT / "scripts" / "refresh_mission_orbits.py")],
+                cwd=ROOT, capture_output=True, encoding="utf-8", errors="replace",
+                env={**os.environ, "PYTHONIOENCODING": "utf-8"}, timeout=900,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
+            result = json.loads(process.stdout) if process.stdout else {
+                "error": process.stderr.strip().splitlines()[-1] if process.stderr.strip() else "No refresh result",
+            }
+        except (OSError, subprocess.TimeoutExpired, ValueError) as error:
+            result = {"error": str(error)}
+        with MISSION_LOCK:
+            mission_status.update(result=result, running=False, checked=utc())
+
+    threading.Thread(target=run, name="mission-ephemerides", daemon=True).start()
+    return {"running": True}
+
+
+def refresh_missions_hourly(stop):
+    while not stop.is_set():
+        start_mission_refresh()
+        stop.wait(3600)
 
 
 def utc(ms=None):
@@ -103,8 +142,10 @@ def refresh_catalog(install=None):
                     raise ChannelError("The published files changed during download. Fetch the catalog again.")
                 key = name[:-3]
                 doc = sidecar(body, key)
-                meta = doc["meta"] if key == "core" else doc
-                if meta.get("built_utc") != manifest["built_utc"]:
+                if key == "core":
+                    # The context has its own generation time and its exact digest in this manifest.
+                    datetime.fromisoformat(doc["meta"]["built_utc"].replace("Z","+00:00"))
+                elif doc.get("built_utc") != manifest["built_utc"]:
                     raise ChannelError("The publisher returned files from different builds.")
                 if key == "catalog":
                     chunks = {c + ".js" for c in doc["chunks"]}
@@ -215,17 +256,23 @@ def run_node(args, *, payload=None):
         raise ValueError("The local package validator or builder rejected the data.")
 
 
-def install_catalog(info,folder):
+def install_catalog(info,folder,previous=None):
     with library.connection() as db:
         edition=json.loads(library.meta(db).get("edition","{}"))
         if edition.get("built") and info["built"] < edition["built"]:
             raise ChannelError("Publisher offered an older edition. The current local edition was retained.")
-        if edition.get("revision")==info["revision"] and library.meta(db).get("mapBuilt")==info["built"]:
+        if previous is None and edition.get("revision")==info["revision"] and library.meta(db).get("mapBuilt")==info["built"]:
             library.put(db,"edition",json.dumps(info))
             return
     with tempfile.TemporaryDirectory(dir=STORE) as temp:
         out=Path(temp)
         args=["scripts/build_site.mjs","--pack-only","--data",str(folder),"--out",str(out/"index.html")]
+        if previous is None:
+            with library.connection() as db:
+                previous=out/"previous.zip"
+                previous.write_bytes(db.execute("SELECT content FROM packages WHERE hash=?",
+                                     (library.meta(db)["published"],)).fetchone()[0])
+        args+=["--previous-package",str(previous)]
         tle=library.read_sidecar("seed","keeptrack-catalog.js")
         if tle:
             (out/"keeptrack-catalog.js").write_bytes(tle)
@@ -291,6 +338,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200,library.add_records(params))
             if self.path == "/api/library/published":
                 return self.reply(200,library.use_published())
+            if self.path == "/api/library/missions":
+                return self.reply(202,start_mission_refresh())
             if self.path == "/api/catalog":
                 if not PUBLISH_LOCK.acquire(blocking=False):
                     raise ChannelError("A catalog download is already running.")
@@ -323,6 +372,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200,library.snapshot(arcs=False)["tle"])
         if path == "/api/library/status":
             return self.reply(200,library.status())
+        if path == "/api/library/missions":
+            with MISSION_LOCK:
+                status = dict(mission_status)
+            status["missionTimeSchema"] = 2
+            status["retainsCatalogHistory"] = True
+            return self.reply(200,status)
         digest=re.fullmatch(r"/api/library/packages/([0-9a-f]{64})",path)
         if digest:
             blob=library.read_package(digest[1])
@@ -369,7 +424,7 @@ def main():
     args = parser.parse_args()
     # During an upgrade an older viewer can still own the normal port. Keep it
     # running and open the SQLite-capable instance for this same workspace.
-    for port in (args.port, args.port + 1):
+    for port in range(args.port,args.port+4):
         address = f"127.0.0.1:{port}"
         url = f"http://{address}/"
         try:
@@ -385,18 +440,31 @@ def main():
                 with urlopen(url + "api/library/status", timeout=5) as r:
                     if "revision" not in json.load(r):
                         raise RuntimeError("The local database did not report its revision.")
+                with urlopen(url + "api/library/missions", timeout=5) as r:
+                    mission = json.load(r)
+                    if "running" not in mission:
+                        raise RuntimeError("The local mission refresh channel did not report its status.")
+                    if mission.get("missionTimeSchema")!=2 or not mission.get("retainsCatalogHistory"):
+                        continue
             except HTTPError as error:
-                if port == PORT == args.port and error.code == 404:
+                if error.code == 404:
                     continue
                 raise
             webbrowser.open(url)
             return
+    else:
+        raise RuntimeError("No free port or current Orbitarium service was found.")
     library.seed(DIST,ROOT / "build" / "online")
     server.address = address
     if args.open:
         webbrowser.open(url)
-    with server:
-        server.serve_forever()
+    stop = threading.Event()
+    threading.Thread(target=refresh_missions_hourly, args=(stop,), daemon=True).start()
+    try:
+        with server:
+            server.serve_forever()
+    finally:
+        stop.set()
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ import { defaultSkyAppearance, changeSkyAppearance } from './catalog-stars.js';
 import { bindWorkspace } from './workspace.js';
 import { bindImports } from './imports.js';
 import { dataProvenance } from '../ui/format.js';
+import { bindSources } from './sources.js';
 import { bindObserver } from './observer.js';
 import { defaultMapLayers } from './map-layers.js';
 import { configuration, initialSettings, preference, savePreference } from './preferences.js';
@@ -29,7 +30,8 @@ function layerSettings(settings) {
   return Object.fromEntries(Object.keys(defaultMapLayers).map(key=>[key,settings?.[key] === true]));
 }
 let layers = layerSettings(preference('layers',configuration.layers || defaultMapLayers));
-const observer = bindObserver(root.querySelector('[data-observer-panel]'),()=>view);
+const sources=bindSources(root.querySelector('[data-sources-content]'),()=>view);
+const observer = bindObserver(root,()=>view,{openTonightPass:(id,time)=>workspace.openTonightPass(id,time)});
 window.Orbitarium = Object.freeze({
   sampleAtmosphere,
   getMapLayers: () => ({...layers}),
@@ -56,7 +58,10 @@ window.Orbitarium = Object.freeze({
     return { ...visibility };
   },
 });
-const workspace = bindWorkspace(root,canvas,() => view,window.Orbitarium,name=>{ if(name==='observe') observer.update(); });
+const workspace = bindWorkspace(root,canvas,() => view,window.Orbitarium,name=>{
+  if (view && name!=='observe') view.pickingSite=false;
+  if (name==='tonight') observer.refreshTonight();
+},()=>observer.update(true));
 const imports = bindImports(root,{
   getPack:() => currentPack,
   getTime:() => view?.lastTime,
@@ -95,7 +100,9 @@ const assets=Promise.all(Object.entries(previews || urls).map(async ([key,url])=
 
 async function refineStars() {
   try {
-    view.sky.setStars(JSON.parse(await imagerySource(ORBIT_FULL_STARS)));
+    const stars=JSON.parse(await imagerySource(ORBIT_FULL_STARS));
+    view.sky.setStars(stars);
+    observer.setSkyStars(stars);
     view.sky.setFrame(view.catalog.world.S);
     view.setSkyAppearance(skyAppearance);
   } catch { /* The bright stars remain visible if the full star catalog cannot load. */ }
@@ -139,9 +146,9 @@ async function install(pack,preserveView = false,onProgress,background=false) {
       view.onTime = (ms,changed) => {
         workspace.updateTime(ms,changed);
         const second=Math.floor(ms/1000);
-        if (second!==observationSecond) { observationSecond=second; observer.update(); }
+        if (second!==observationSecond) { observationSecond=second; observer.update(); sources.update(); }
       };
-      view.onSelection = id => { workspace.showSelection(id); observer.update(); };
+      view.onSelection = id => { workspace.showSelection(id); observer.update(); sources.update(); };
       view.onBodyFocus = workspace.setBody;
       view.onEarthSite = site => { workspace.selectPanel('observe'); observer.selectSite(site); };
     }
@@ -151,6 +158,8 @@ async function install(pack,preserveView = false,onProgress,background=false) {
     view.setMapLayers(layers);
     currentPack = pack;
     workspace.useCatalog(catalog,epoch,preserveView);
+    sources.setCatalog(catalog,pack.manifest);
+    observer.update(true);
     if (!document.getElementById('orbit-intro')) status.hidden=true;
     if (maps.preview && !preserveView) requestAnimationFrame(()=>requestAnimationFrame(()=>void refinePreviews(maps)));
   } catch (error) {

@@ -9,7 +9,7 @@ import { makeLagrange, LAGRANGE, MU_EM, MU_SE } from './lagrange.js';
 export const DAY = 86400;
 export const QUALITY = {
   agency: 'Agency ephemeris from JPL Horizons',
-  ssc: 'SSCWeb position samples',
+  ssc: 'SSCWeb position samples', archive: 'Final mission archive', operational: 'Operational ephemeris',
   ref: 'Agency ephemeris (reconstruction)', pred: 'Agency ephemeris (prediction)', fit: 'Orbit fit inside its data arc',
   extrap: 'Extrapolated from the latest orbit', gp: 'Space-Track GP (SDP4 / GP-state integration)', conic: 'Osculating conic (indicative)',
 };

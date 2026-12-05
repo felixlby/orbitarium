@@ -1,7 +1,7 @@
 import {json2satrec} from 'satellite.js';
 import {unzipSync} from 'fflate';
 import {checkedTrack, mergeTracks, readPackage, validateContext} from './package.js';
-import {mergeRecord, parseTLEWithProgress, readTle} from '../orbits/tle-loader.js';
+import {elementCategory, mergeRecord, parseTLEWithProgress, readTle} from '../orbits/tle-loader.js';
 
 const cislunar = 'https://exoplanet5.github.io/cislunar-eye/data/';
 const keeptrack = 'https://app.keeptrack.space/tle/tle.json';
@@ -28,7 +28,7 @@ async function verify(bytes, hash) {
   const actual = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
   if (Array.from(actual,b=>b.toString(16).padStart(2,'0')).join('') !== hash) throw new Error('Checksum mismatch');
 }
-function sidecar(text, key) {
+export function sidecar(text, key) {
   const prefix = 'CLE.register("'+key+'",', source = text.trim();
   if (!source.startsWith(prefix) || !source.endsWith(');')) throw new Error('Invalid '+key+' envelope');
   const doc = JSON.parse(source.slice(prefix.length,-2));
@@ -59,7 +59,10 @@ async function liveSamples(mirror,asset) {
     }
     if (body.byteLength !== info.bytes) throw new Error('Incomplete '+key);
     const doc = sidecar(new TextDecoder().decode(body),key);
-    if ((doc.meta || doc).built_utc !== stamp) throw new Error('Mixed catalog editions');
+    // The publisher timestamps the Earth/Moon context separately. The manifest
+    // identifies its exact bytes even when it was written in the next second.
+    if (key==='core' ? !Number.isFinite(Date.parse(doc.meta?.built_utc)) : doc.built_utc!==stamp)
+      throw new Error('Invalid build time for '+key);
     return [key,doc];
   })));
   const core = docs.get('core'), catalog = docs.get('catalog');
@@ -67,7 +70,7 @@ async function liveSamples(mirror,asset) {
   if (catalog.chunks.length+2 !== docs.size || new Set(catalog.chunks).size !== catalog.chunks.length)
     throw new Error('Incomplete trajectory edition');
   const targets = new Map(catalog.targets.map(row=>[row.id,{id:row.id,name:row.label || row.name,norad:row.norad,
-    horizons_id:row.horizons_id,regime:row.regime,trail:row.trail,source:'catalog'}]));
+    horizons_id:row.horizons_id,regime:row.regime,trail:row.trail,source:'catalog',obj_type:row.obj_type,sources:row.sources,links:row.links}]));
   if (targets.size !== catalog.targets.length) throw new Error('Duplicate target IDs');
   for (const key of catalog.chunks) {
     for (const [id,payload] of Object.entries(docs.get(key).targets)) {
@@ -89,7 +92,8 @@ function readMeanElements(row) {
   if (satrec.error || !Number.isFinite(satrec.jdsatepoch+satrec.no)) return null;
   const year=Number(/^(\d{4})-/.exec(row.OBJECT_ID)?.[1]);
   const catalogId=String(Number(row.NORAD_CAT_ID));
-  return {satrec,catalogId,name:row.OBJECT_NAME || 'NORAD '+catalogId,periodMinutes:1440/row.MEAN_MOTION,
+  const name=row.OBJECT_NAME || 'NORAD '+catalogId;
+  return {satrec,catalogId,name,category:elementCategory(row,name),periodMinutes:1440/row.MEAN_MOTION,
     earliestMs:year>=1957 ? Date.UTC(year,0,1) : Date.UTC(1957,9,4)};
 }
 async function ommElements(rows) {
@@ -138,8 +142,10 @@ function assembleCatalog(backup,online,local,baseline,records) {
   const newerBackup = online && Date.parse(backup.built)>Date.parse(online.manifest.built);
 
   if (baseline) {
+    const liveNorads=new Set([...rows.values()].filter(r=>r.norad).map(r=>String(r.norad)));
     for (const r of baseline.targets) {
       const live = rows.get(r.id);
+      if (r.archivedCatalogUtc && !live && r.norad && liveNorads.has(String(r.norad))) continue;
       if (!live?.track || newerBackup && r.track) { rows.set(r.id,{...r,dataOrigin:'Packaged Cislunar Eye'}); if (r.track) used.add(r.id); }
     }
   }
@@ -149,7 +155,8 @@ function assembleCatalog(backup,online,local,baseline,records) {
     if (current?.track && row.track) {
       const localNewer = Date.parse(row.retrieved)>Date.parse(online?.manifest.built || backup.built);
       const track = localNewer ? mergeTracks(current.track,row.track) : mergeTracks(row.track,current.track);
-      rows.set(row.id,{...(localNewer ? row : current),track});
+      const primary=row.source==='mission' || localNewer ? row : current;
+      rows.set(row.id,{...primary,track,obj_type:primary.obj_type ?? current.obj_type ?? row.obj_type});
     } else if (!current?.track) rows.set(row.id,row);
     used.add(row.id);
   }
@@ -158,7 +165,7 @@ function assembleCatalog(backup,online,local,baseline,records) {
     const row = byNorad.has(id) ? {...byNorad.get(id)} : {id:'leo-'+id,name:sat.name,norad:id,regime:'OTHER'};
     if (row.track) row.alternate={sat};
     else { row.source='keeptrack'; row.sat=sat; row.dataOrigin=sat.origin; }
-    if (!row.track && sat.origin==='Packaged TLE') used.add(row.id);
+    if (!row.track && sat.fromBackup) used.add(row.id);
     rows.set(row.id,row);
   }
   let context=(newerBackup && baseline) || online || baseline || local;
@@ -247,7 +254,9 @@ export async function loadLiveCatalog(backup, {assetBase, progress=()=>{},seed,o
       notes.push('Cislunar Eye · '+online.manifest.built);
     }
     const sampled=new Set(online?.targets.filter(row=>row.track).map(row=>row.id));
-    if (!online || Date.parse(backup.built)>Date.parse(online.manifest.built) || backup.sampledIds.some(id=>!sampled.has(id))) {
+    const identities=new Set(online?.targets.map(row=>row.id));
+    if (!online || Date.parse(backup.built)>Date.parse(online.manifest.built) || backup.sampledIds.some(id=>!sampled.has(id))
+        || backup.archivedIds?.some(id=>!identities.has(id))) {
       if (online) report('Cislunar Eye',true,false);
       baseline=await attempt('Cislunar backup',async()=>readPackage(await asset(backup.cislunar)));
     }
@@ -273,10 +282,15 @@ export async function loadLiveCatalog(backup, {assetBase, progress=()=>{},seed,o
         const ref=pending.pop();
         const changed=await attempt('TLE backup '+ref.file.split('/').pop().split('-')[1],async()=>{
           const sats=[];
-          for (const [id,name,l1,l2] of await json(ref)) {
+          for (const [id,name,l1,l2,category,origin] of await json(ref)) {
             if (!missing(id,l1.slice(18,32))) continue;
             const sat=readTle(l1,l2,name);
-            if (sat.catalogId===id && !sat.satrec.error) sats.push(sat);
+            if (sat.catalogId===id && !sat.satrec.error) {
+              sat.category=category ?? elementCategory({},sat.name);
+              sat.fromBackup=true;
+              if (typeof origin==='string') sat.origin=origin;
+              sats.push(sat);
+            }
           }
           return accept(sats,'Packaged TLE',4);
         });

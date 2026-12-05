@@ -1,5 +1,5 @@
 import { brandAssets } from './branding.mjs';
-import { browserBundle, hostedBundle } from './browser-bundle.mjs';
+import { browserBundle, progressiveBundle } from './browser-bundle.mjs';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -31,11 +31,15 @@ export async function buildSite(values) {
     if (local(values.package) !== zip) await writeFile(zip,packed);
   } else {
     const includeTle = Boolean(values['leo-catalog']) || existsSync(tle);
-    packed = await buildPackage({data, tle:includeTle ? tle : null, overlays:(values.overlay || []).map(local), out:zip});
+    const published=local('dist/orbitarium.zip');
+    const previous=values['previous-package'] ? local(values['previous-package']) :
+      !values.data && existsSync(published) ? published : null;
+    packed = await buildPackage({data, tle:includeTle ? tle : null, overlays:(values.overlay || []).map(local), out:zip,previous});
   }
   if (!values['pack-only']) {
     const worker = await browserBundle('web/orbits/state-worker.js');
-    const viewer = !values.hosted && await browserBundle('web/map/main.js',{
+    const progressive = values.hosted || values.offline;
+    const viewer = !progressive && await browserBundle('web/map/main.js',{
       define:{ORBIT_WORKER_SOURCE:JSON.stringify(worker)},loader:{'.jpg':'dataurl'},
     });
     const {favicon,startup} = await brandAssets();
@@ -43,7 +47,7 @@ export async function buildSite(values) {
     const style = (await Promise.all(['shell.css','observer.css'].map(name=>readFile(local('web/map/'+name),'utf8')))).join('\n');
     const licenses = await Promise.all(['LICENSE','LICENSES/Cislunar-Eye.txt','web/vendor/three/LICENSE','web/vendor/CELESTIAL_LICENSE','node_modules/satellite.js/LICENSE.md','node_modules/fflate/LICENSE'].map(f=>readFile(local(f),'utf8')));
     const script = ('/*! '+licenses.join('\n')+' */\n'+viewer).replaceAll('</script','<\\/script');
-    const fields = {ICON:favicon,STARTUP:startup,PACKAGE:values.offline ? Buffer.from(packed).toString('base64') : '',SCRIPT:values.hosted ? await hostedBundle(folder,worker,licenses) : '<script>'+script+'</script>',WORKSPACE_STYLE:style};
+    const fields = {ICON:favicon,STARTUP:startup,PACKAGE:values.offline ? Buffer.from(packed).toString('base64') : '',SCRIPT:progressive ? await progressiveBundle(folder,worker,licenses,Boolean(values.hosted)) : '<script>'+script+'</script>',WORKSPACE_STYLE:style};
     fields.LIVE = JSON.stringify(values.offline ? null : await buildLiveBackup(packed,folder,data,values.hosted)).replaceAll('<','\\u003c');
     fields.CONFIG = JSON.stringify(JSON.parse(await readFile(local(values.config || 'web/map/config.json'),'utf8'))).replaceAll('<','\\u003c');
     await writeFile(out,template.replace(/\{\{([A-Z_]+)\}\}/g,(_,key)=>fields[key]));

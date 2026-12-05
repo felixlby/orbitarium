@@ -236,8 +236,9 @@ test('map time follows individual orbit coverage outside the packaged snapshot',
   assert.equal(orbitCoverage(sat,Date.UTC(1900,0,1)).kind,'none');
 
   const sample=catalog.targets.find(target=>target.track && target.alternate);
-  const [a]=sample.track.segments;
-  const gapped={...sample,track:{...sample.track,segments:[a,{...a,t0_ms:a.t1_ms+60000,t1_ms:a.t1_ms+120000}]}};
+  const a={...sample.track.segments[0],openEnd:false};
+  const b={...a,openStart:false,t0_ms:a.t1_ms+60000,t1_ms:a.t1_ms+120000};
+  const gapped={...sample,track:{...sample.track,segments:[a,b],t1_ms:b.t1_ms}};
   assert.equal(orbitCoverage(gapped,a.t1_ms).kind,'samples');
   assert.equal(orbitCoverage(gapped,a.t1_ms+50000).nearestMs,a.t1_ms+60000);
   assert.equal(orbitCoverage(gapped,a.t1_ms+50000).kind,'none');

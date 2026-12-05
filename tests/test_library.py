@@ -1,5 +1,6 @@
 import base64
 import copy
+import gzip
 import json
 import struct
 import sys
@@ -17,7 +18,8 @@ from urllib.request import Request, urlopen
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts")]
 from orbitarium import desktop, library
-from export_library import export_library
+from export_library import export_library,export_prediction_history
+from hosted_mission_store import checkpoint,restore
 
 
 def checksum(s):
@@ -79,6 +81,82 @@ class LibraryTests(unittest.TestCase):
             self.assertEqual({a["name"] for a in imported}, {r["desig"] for r in successful})
             if imported:
                 self.assertIn("catalog",imported[0]["details"])
+
+    def test_mission_products_preserve_reconstruction_and_reject_older_prediction(self):
+        prediction = arc()
+        prediction.update(source="mission", retrieved="2026-12-04T00:00:00Z")
+        segment = prediction["track"]["segments"][0]
+        segment.update(src="mission:Test provider", product={
+            "id":"prediction-2", "url":"https://example.test/prediction-2", "kind":"prediction",
+            "publishedUtc":"2026-12-03T00:00:00Z",
+            "reconstructedThroughUtc":None, "predictionThroughUtc":"1970-01-01T00:00:31Z",
+        })
+        old = copy.deepcopy(prediction)
+        old["track"]["segments"][0]["product"].update(id="prediction-1",publishedUtc="2026-12-01T00:00:00Z")
+        recon = copy.deepcopy(prediction)
+        recon["track"]["segments"][0]["product"].update(
+            id="reconstruction",kind="reconstructed",reconstructedThroughUtc="1970-01-01T00:00:31Z",
+            predictionThroughUtc=None,
+        )
+        latest = library.add_records({"arcs":[prediction,recon]})
+        old["retrieved"] = "2026-12-05T00:00:00Z"
+        self.assertEqual(library.add_records({"arcs":[old]}),latest)
+        actual = [row for row in library.snapshot()["arcs"] if row["source"] == "mission"]
+        self.assertEqual([r["track"]["segments"][0]["product"]["id"] for r in actual],["prediction-2","reconstruction"])
+        self.assertEqual(len(list(library.prediction_history())),2)
+        output = export_library(self.folder/"mission.zip")
+        with zipfile.ZipFile(output) as package:
+            row = next(row for row in json.loads(package.read("catalog.json"))["targets"] if row["id"] == prediction["id"])
+            tracks = [json.loads(package.read(ref["file"]))[ref["key"]]
+                      for ref in [*row["priorSampleOrbits"],row["orbit"]]]
+        products = [s.get("product") for track in tracks for s in track["segments"]]
+        self.assertIn(actual[0]["track"]["segments"][0]["product"],products)
+        self.assertNotIn("prediction-1",[p.get("id") for p in products if p])
+
+    def test_forecast_revision_same_name_late_replay_and_legacy_migration(self):
+        base=arc()
+        base.update(source="mission",retrieved="2026-12-03T00:00:00Z")
+        seg=base["track"]["segments"][0]
+        seg.update(src="mission:NASA SPDF",product={"id":"same.cdf","kind":"prediction","url":"https://example.test/same.cdf",
+            "publishedUtc":"2026-12-02T00:00:00Z","predictionThroughUtc":"1970-01-01T00:00:31Z",
+            "reconstructedThroughUtc":None})
+        library.add_records({"arcs":[base]})
+        with library.connection() as db:
+            db.execute("DELETE FROM prediction_archive")
+            db.execute("DELETE FROM metadata WHERE key='missionTimeSchema'")
+            db.execute("UPDATE arcs SET record=? WHERE provider='mission'",(library.compact(base),))
+        library.seed(self.folder/"absent",self.folder/"absent")
+        library.seed(self.folder/"absent",self.folder/"absent")
+        migrated=next(library.prediction_history())["arc"]["track"]["segments"][0]["product"]
+        self.assertIsNone(migrated["publishedUtc"])
+        self.assertIsNone(migrated["observationCutoffUtc"])
+        self.assertEqual(migrated["fileModifiedUtc"],seg["product"]["publishedUtc"])
+        latest=copy.deepcopy(base)
+        latest["retrieved"]="2026-12-04T00:00:00Z"
+        latest["track"]["segments"][0]["rv"]=base64.b64encode(struct.pack("<12d",*range(1,13))).decode()
+        state=library.add_records({"arcs":[latest]})
+        self.assertEqual(state,library.add_records({"arcs":[base|{"retrieved":"2026-12-05T00:00:00Z"}]}))
+        reissued=copy.deepcopy(latest)
+        reissued["retrieved"]="2026-12-05T01:00:00Z"
+        reissued["track"]["segments"][0]["product"].update(contentSha256="f"*64,hashBasis="source-file")
+        library.add_records({"arcs":[reissued]})
+        actual=next(r for r in library.snapshot()["arcs"] if r["source"]=="mission")
+        self.assertEqual(actual["track"]["segments"][0]["rv"],latest["track"]["segments"][0]["rv"])
+        path=export_prediction_history(self.folder/"history.jsonl.gz",base["id"])
+        with gzip.open(path,"rt") as stream:
+            history=list(map(json.loads,stream))
+        self.assertEqual(len(history),3)
+        self.assertNotEqual(history[0]["archiveSha256"],history[1]["archiveSha256"])
+        self.assertEqual(history[0]["arc"]["track"]["segments"][0]["rv"],seg["rv"])
+        store=self.folder/"hosted"
+        library.add_records({"arcs":[arc()]},mission_listing={"tess/prediction":["file-1.bsp"]})
+        checkpoint(store)
+        with patch.object(library,"DATA",self.folder/"runner-db"):
+            library.seed(ROOT/"dist",self.folder/"absent")
+            restore(store,True)
+            self.assertEqual(library.mission_inventory(),{"tess/prediction":["file-1.bsp"]})
+            self.assertEqual(list(library.prediction_history()),history)
+            self.assertEqual(library.snapshot(tle=False)["arcs"],[actual])
 
     def test_concurrent_epochs_and_transaction_rollback(self):
         with ThreadPoolExecutor(max_workers=4) as pool:

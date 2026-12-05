@@ -71,7 +71,7 @@ body.dragging::after{content:'Drop orbit package or TLE files';position:fixed;in
 #orbitarium .orbit-sidebar { left:calc(var(--rail) + 15px); width:min(188px,calc(100% - var(--rail) - 25px)); }
 #orbitarium .orbit-workspace[data-panel="targets"] .orbit-sidebar { width:min(292px,calc(100% - var(--rail) - 25px)); }
 #orbitarium .orbit-workspace:is([data-panel="settings"],[data-panel="import"]) .orbit-sidebar { width:min(232px,calc(100% - var(--rail) - 25px)); }
-#orbitarium .orbit-inspector { right:var(--popover-inset); width:min(188px,calc(100% - var(--rail) - 25px)); }
+#orbitarium .orbit-inspector { right:var(--popover-inset); width:min(290px,calc(100% - var(--rail) - 25px)); }
 #orbitarium .orbit-side-title { display:flex; justify-content:space-between; align-items:center; gap:5px; border-bottom:1px solid var(--line); min-height:22px; }
 #orbitarium .orbit-side-title h2 { font:600 12px/1.1 var(--label-font); letter-spacing:.055em; }
 #orbitarium .orbit-side-title button { white-space:nowrap; font-size:12px; color:var(--dim); }
@@ -162,7 +162,7 @@ body.dragging::after{content:'Drop orbit package or TLE files';position:fixed;in
 #orbitarium .orbit-scrub :is(.orbit-transport,.orbit-play-state) { position:relative; z-index:4; pointer-events:none; }
 #orbitarium .orbit-scrub :is(button,select) { pointer-events:auto; }
 #orbitarium .orbit-year-axis, #orbitarium .orbit-scrub input { position:absolute; bottom:0; left:0; width:100%; height:28px; }
-#orbitarium .orbit-year-axis { display:block; pointer-events:none; }
+#orbitarium .orbit-year-axis { display:block; pointer-events:none; mask-image:linear-gradient(90deg,transparent 3%,#0005 10%,#000d 23%,#000 33%,#000 67%,#000d 77%,#0005 90%,transparent 97%); }
 
 #orbitarium .orbit-scrub input { z-index:3; margin:0; opacity:0; cursor:grab; touch-action:none; appearance:none; }
 #orbitarium .orbit-scrub input:active { cursor:grabbing; }
@@ -250,3 +250,40 @@ body.dragging::after{content:'Drop orbit package or TLE files';position:fixed;in
 #orbitarium .orbit-import input:not([type=file]){width:100%;background:#0c0f13;border:1px solid #363d43;padding:5px;color:inherit}
 #orbitarium .orbit-inspector [data-target-id]{overflow-wrap:anywhere}
 #status a{color:#bbe2ff;pointer-events:auto}
+
+#orbitarium { --dock-width:clamp(290px,25vw,364px); }
+#orbitarium .orbit-rail { left:var(--popover-inset); }
+#orbitarium .orbit-rail button { min-height:43px; gap:4px; }
+#orbitarium .orbit-workspace[data-panel="settings"] .orbit-sidebar { width:min(320px,calc(100% - var(--rail) - 25px)); }
+#orbitarium .orbit-workspace[data-panel="tonight"] .orbit-sidebar { width:min(350px,calc(100% - var(--rail) - 25px)); }
+#orbitarium .orbit-sidebar { padding:6px 12px 12px; }
+#orbitarium .orbit-side-title { min-height:32px; }
+#orbitarium .orbit-settings-nav { display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:7px 0; }
+#orbitarium .orbit-settings-nav button { padding:6px 8px; border:1px solid transparent; border-radius:4px; }
+#orbitarium .orbit-settings-nav button[aria-pressed="true"] { background:#20303d; border-color:#405465; }
+#orbitarium .settings-heading, #orbitarium .orbit-reference-heading { margin:12px 0 2px; font:600 12px var(--label-font); color:#c5d7e4; }
+#orbitarium .orbit-setting { grid-template-columns:minmax(0,1fr) minmax(76px,34%) 31px; }
+#orbitarium .orbit-setting select { width:100%; }
+#orbitarium .orbit-setting output { text-align:right; }
+#orbitarium .orbit-group-rows { padding-left:0; }
+#orbitarium .orbit-target-row, #orbitarium .orbit-group-head { grid-template-columns:minmax(0,1fr) 25px 25px 22px; gap:3px; }
+#orbitarium .orbit-group-head .orbit-color-chip { grid-column:4; }
+#orbitarium .orbit-group-head .orbit-group-toggle { padding-left:4px; }
+#orbitarium .orbit-target-row :is(.orbit-path-toggle,.orbit-color-chip), #orbitarium .orbit-group-head :is(.orbit-path-toggle,.orbit-color-chip) { justify-self:center; }
+#orbitarium .orbit-inspector-actions { padding-bottom:8px; }
+#orbitarium .orbit-inspector-actions button { padding:3px 1px; }
+#orbitarium .orbit-inspector-data dl div { grid-template-columns:minmax(72px,30%) 1fr; align-items:baseline; gap:8px; }
+#orbitarium .orbit-inspector-data dl div:has([data-target-solution]) { grid-template-columns:1fr; }
+#orbitarium .orbit-inspector-data dl div[hidden] { display:none; }
+@media (min-width:861px) {
+  #orbitarium.with-floating-inspector .orbit-inspector { z-index:3; position:fixed; inset:calc(var(--top) + var(--popover-inset)) var(--popover-inset) var(--popover-inset) auto; width:var(--dock-width); max-height:none; display:flex; flex-direction:column; overflow:visible; padding:0; border:1px solid #34414c; border-radius:10px; box-shadow:0 8px 24px #0008; }
+  #orbitarium.with-floating-inspector .orbit-inspector > .orbit-side-title { min-height:var(--top); padding:0 14px; }
+  #orbitarium.with-floating-inspector .orbit-inspector-data { flex:1; min-height:0; padding:14px; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+  #orbitarium.with-floating-inspector .orbit-provenance { position:relative; inset:auto; flex:none; max-width:none; border-top:1px solid var(--line); padding:8px 14px; }
+}
+@media (max-width:860px) {
+  #orbitarium .orbit-inspector:not([data-collapsed="true"]) { bottom:var(--popover-inset); }
+}
+@media (pointer:coarse) {
+  #orbitarium .orbit-target-row, #orbitarium .orbit-group-head { grid-template-columns:minmax(0,1fr) 30px 30px 30px; }
+}

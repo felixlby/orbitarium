@@ -9,6 +9,7 @@ import re
 import sqlite3
 import struct
 import zipfile
+import zlib
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -77,6 +78,79 @@ def save_package(db,blob,digest,name):
     db.execute("INSERT OR IGNORE INTO packages VALUES (?,?,?)",(digest,name,blob))
 
 
+LEGACY_MISSION_PROVIDERS = {
+    "NASA SSCWeb", "NASA SPDF", "NASA FDF via ESA SPICE", "NASA/STScI MAST",
+    "NASA/ESA SOHO", "ESA SPICE", "NOAA SWPC",
+}
+TIME_KEYS = ("publishedUtc","fileModifiedUtc","observationCutoffUtc","coverageStartUtc","coverageEndUtc",
+             "reconstructedThroughUtc","predictionThroughUtc","retrievedUtc")
+
+
+def calibrated_product(product, source, retrieved):
+    if product.get("timeSchema") == 2:
+        return product
+    old_fetcher = isinstance(source,str) and source.removeprefix("mission:") in LEGACY_MISSION_PROVIDERS
+    return {**product, "timeSchema": 2,
+            "publishedUtc": None if old_fetcher else product.get("publishedUtc"),
+            "fileModifiedUtc": product.get("publishedUtc") if old_fetcher else None,
+            "observationCutoffUtc": None, "coverageStartUtc": None,
+            "coverageEndUtc": product.get("predictionThroughUtc") or product.get("reconstructedThroughUtc"),
+            "retrievedUtc": retrieved}
+
+
+def archive_forecast(db, scope, row):
+    """Persist the original samples. Re-fetches of the same version keep their first retrieval."""
+    segments = row["track"]["segments"]
+    predictions = [s for s in segments if s["product"]["kind"] == "prediction"]
+    if not predictions:
+        return None
+    # Keep immutable input values including sample grids, provider timestamps and byte digests.
+    # The retrieval time can change on every poll without the product itself changing.
+    stable = [{**s, "product": {k:v for k,v in s["product"].items() if k!="retrievedUtc"}} for s in segments]
+    canonical = {"center":row["track"]["center"],"dtype":row["track"]["dtype"],"segments":stable}
+    digest = hashlib.sha256(json.dumps(canonical,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    key = scope,row["id"],digest
+    prior = db.execute("SELECT first_retrieved FROM prediction_archive WHERE scope=? AND target=? AND digest=?",key).fetchone()
+    if prior:
+        return prior[0]
+    retrieved = row.get("retrieved") or predictions[0]["product"].get("retrievedUtc")
+    db.execute("""INSERT INTO prediction_archive(scope,target,digest,first_retrieved,start_ms,end_ms,record)
+                VALUES (?,?,?,?,?,?,?)""", (*key,retrieved,predictions[0]["t0_ms"],
+                max(s["t0_ms"]+(s["n"]-1)*s["step_s"]*1000 for s in predictions),
+                zlib.compress(compact(row).encode(),3)))
+    return retrieved
+
+
+def prediction_history(scope=None, target=None):
+    """Iterate archived sampled forecasts separately from the live map snapshot."""
+    with connection() as db:
+        db.execute("BEGIN")
+        selected = scope or meta(db)["scope"]
+        sql = "SELECT digest,record FROM prediction_archive WHERE scope=?"
+        params = [selected]
+        if target:
+            sql += " AND target=?"
+            params.append(target)
+        for digest, record in db.execute(sql+" ORDER BY julianday(first_retrieved),digest",params):
+            yield {"archiveSha256":digest,"scope":selected,"arc":json.loads(zlib.decompress(record))}
+
+
+def migrate_mission_times(db):
+    if db.execute("SELECT 1 FROM metadata WHERE key='missionTimeSchema' AND value='2'").fetchone():
+        return
+    touched = False
+    for seq,scope,raw in db.execute("SELECT seq,scope,record FROM arcs WHERE provider='mission' ORDER BY seq"):
+        row = json.loads(raw)
+        for seg in row["track"]["segments"]:
+            seg["product"] = calibrated_product(seg["product"],seg["src"],row.get("retrieved"))
+        archive_forecast(db,scope,row)
+        db.execute("UPDATE arcs SET record=? WHERE seq=?", (compact(row),seq))
+        touched = True
+    put(db,"missionTimeSchema","2")
+    if touched:
+        db.execute("UPDATE metadata SET value=CAST(value AS INTEGER)+1 WHERE key='revision'")
+
+
 def seed(dist,legacy):
     with connection() as db:
         db.execute("PRAGMA journal_mode=WAL")
@@ -88,8 +162,12 @@ def seed(dist,legacy):
                 provider TEXT NOT NULL,coverage TEXT NOT NULL,record TEXT NOT NULL,
                 UNIQUE(scope,target,provider,coverage));
             CREATE TABLE IF NOT EXISTS sidecars(revision TEXT, name TEXT, content BLOB NOT NULL, PRIMARY KEY(revision,name));
+            CREATE TABLE IF NOT EXISTS prediction_archive(seq INTEGER PRIMARY KEY,scope TEXT NOT NULL,target TEXT NOT NULL,
+                digest TEXT NOT NULL,first_retrieved TEXT,start_ms REAL NOT NULL,end_ms REAL NOT NULL,record BLOB NOT NULL,
+                UNIQUE(scope,target,digest));
         """)
         db.execute("BEGIN IMMEDIATE")
+        migrate_mission_times(db)
         if db.execute("SELECT 1 FROM metadata WHERE key='active'").fetchone():
             return
         blob=(dist/"orbitarium.zip").read_bytes()
@@ -272,11 +350,14 @@ def write_arc(db,scope,row):
     track=row["track"]
     if track.get("center") not in ("moon","earth") or track.get("dtype") not in ("f32","f64"):
         raise ValueError("Invalid trajectory frame or precision")
-    if row["source"] not in ("sscweb","request","horizons") or not all(isinstance(row.get(k),str) and 0<len(row[k])<=500 for k in ("id","name")):
+    if row["source"] not in ("sscweb","request","horizons","mission") or not all(isinstance(row.get(k),str) and 0<len(row[k])<=500 for k in ("id","name")):
         raise ValueError("Invalid target")
     segments=track["segments"]
     if not isinstance(segments,list) or not segments or len(segments)>50000: raise ValueError("Invalid segments")
-    intervals=[]; fmt="d" if track["dtype"]=="f64" else "f"; width=struct.calcsize(fmt)
+    if row["source"]=="mission":
+        segments=[dict(s) for s in segments]
+        row={**row,"track":{**track,"segments":segments}}
+    intervals=[]; products=[]; fmt="d" if track["dtype"]=="f64" else "f"; width=struct.calcsize(fmt)
     for seg in segments:
         n,step,start=seg["n"],seg["step_s"],seg["t0_ms"]
         if type(n)!=int or not 2<=n<=LIMIT//(width*6) or not math.isfinite(step) or step<=0 or not math.isfinite(start+(n-1)*step*1000): raise ValueError("Invalid grid")
@@ -287,23 +368,73 @@ def write_arc(db,scope,row):
             if len(sigma)!=n*4 or any(not math.isfinite(v) or v<0 for v, in struct.iter_unpack("<f",sigma)):
                 raise ValueError("Invalid trajectory uncertainty")
         if intervals and start<intervals[-1][1]-1: raise ValueError("Overlapping trajectory grid")
-        intervals.append((start,start+(n-1)*step*1000))
-    coverage=compact([row.get("inspectorWindow"),intervals])
+        end=start+(n-1)*step*1000
+        intervals.append((start,end))
+        if row["source"]=="mission":
+            product=seg.get("product")
+            if (not isinstance(product,dict) or not {"kind","id","url"}<=product.keys() or
+                product.keys()-{"kind","id","url","timeSchema","contentSha256","hashBasis",*TIME_KEYS} or
+                product["kind"] not in ("reconstructed","final","prediction","operational")):
+                raise ValueError("Invalid mission ephemeris product")
+            if not all(isinstance(product[k],str) and 0<len(product[k])<=500 for k in ("id","url")):
+                raise ValueError("Invalid mission ephemeris identity")
+            if product.get("contentSha256") is not None and not re.fullmatch("[0-9a-f]{64}",str(product["contentSha256"])):
+                raise ValueError("Invalid source content checksum")
+            product=calibrated_product(product,seg.get("src",""),row.get("retrieved"))
+            seg["product"]=product
+            for key in TIME_KEYS:
+                value=product.get(key)
+                if value is not None and (not isinstance(value,str) or not value.endswith("Z")):
+                    raise ValueError("Expected a mission product time in UTC")
+                if value is not None:
+                    parsed=datetime.fromisoformat(value)
+                    if key in ("coverageEndUtc","predictionThroughUtc","reconstructedThroughUtc") and parsed.timestamp()*1000 < end-1:
+                        raise ValueError("Samples extend past the mission product coverage")
+                    if key=="coverageStartUtc" and parsed.timestamp()*1000 > start+1:
+                        raise ValueError("Samples precede the mission product coverage")
+            products.append((product["kind"],seg.get("src")))
+    coverage=compact([row.get("inspectorWindow"),intervals,*([products] if products else [])])
+    if products:
+        first=archive_forecast(db,scope,row)
+        if first and row.get("retrieved")!=first:
+            row={**row,"retrieved":first}
+            for s in segments:
+                s["product"]={**s["product"],"retrievedUtc":first}
     encoded=compact(row)
     args=(scope,row["id"],row["source"],coverage)
     old=db.execute("SELECT record FROM arcs WHERE scope=? AND target=? AND provider=? AND coverage=?",args).fetchone()
     if old:
         previous = json.loads(old[0])
-        if all(previous.get(key)==row.get(key) for key in set(previous)|set(row) if key!="retrieved"):
+        def comparable(record):
+            stable = {k:v for k,v in record.items() if k!="retrieved"}
+            if products:
+                stable["track"] = {**record["track"],"segments":[
+                    {**s,"product":{k:v for k,v in s["product"].items() if k!="retrievedUtc"}}
+                    for s in record["track"]["segments"]]}
+            return stable
+        if comparable(previous)==comparable(row):
             return False
-        if previous.get("retrieved") and row.get("retrieved"):
+        def version_time(p):
+            value=p.get("publishedUtc") or p.get("fileModifiedUtc") or p.get("retrievedUtc")
+            return datetime.fromisoformat(value).timestamp() if value else float("-inf")
+        if products and any(version_time(new["product"]) < version_time(prior["product"])
+                            for new,prior in zip(segments,previous["track"]["segments"])):
+            return False
+        if previous.get("retrieved") and row.get("retrieved") and (
+            not products or all(version_time(n["product"])==version_time(p["product"])
+                                for n,p in zip(segments,previous["track"]["segments"]))):
             if datetime.fromisoformat(row["retrieved"].replace("Z","+00:00")) < datetime.fromisoformat(previous["retrieved"].replace("Z","+00:00")):
                 return False
     db.execute("INSERT OR REPLACE INTO arcs(scope,target,provider,coverage,record) VALUES (?,?,?,?,?)",(*args,encoded))
     return True
 
 
-def add_records(params):
+def mission_inventory():
+    with connection() as db:
+        return json.loads(meta(db).get("missionInventory","{}"))
+
+
+def add_records(params, *, mission_listing=None):
     with connection() as db:
         db.execute("BEGIN IMMEDIATE")
         scope=params.get("scope",meta(db)["scope"])
@@ -313,6 +444,11 @@ def add_records(params):
         if not isinstance(arcs,list) or len(arcs)>50000: raise ValueError("Invalid trajectory list")
         for row in arcs:
             modified=write_arc(db,scope,row) or modified
+        if mission_listing:
+            prior=json.loads(meta(db).get("missionInventory","{}"))
+            for feed,names in mission_listing.items():
+                prior[feed]=sorted(set(prior.get(feed,[])).union(names))
+            put(db,"missionInventory",compact(prior))
         if modified:
             changed(db,str(params.get("source","Local import"))[:200])
         return state(db)

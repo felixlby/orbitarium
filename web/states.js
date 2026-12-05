@@ -31,7 +31,8 @@ export function segmentAt(track, t) {
   const s = track.segments;
   for (let j = s.length - 1; j >= 0; j--) {
     const seg = s[j];
-    if (t >= seg.t0_ms && t <= seg.t1_ms && !(seg.openStart && t === seg.t0_ms)) return seg;
+    if (t >= seg.t0_ms && t <= seg.t1_ms && !(seg.openStart && t === seg.t0_ms) &&
+        !(seg.openEnd && t === seg.t1_ms)) return seg;
   }
   return null;
 }

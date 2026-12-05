@@ -9,10 +9,17 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = "https://planet4589.org/space/gcat/tsv/cat/"
 STATION_PROGRAMS = {"DOS", "Almaz", "TsM", "TsM-e", "ISS Node", "ISS Module", "Tiangong"}
 MISSIONS = {"AST": "astronomy", "NAV": "navigation", "COM": "communications", "MET": "weather", "MET-RO": "weather"}
+OTHER_MISSIONS = {
+    "IMG": "earthObservation", "IMG-R": "earthObservation", "EOSCI": "earthObservation", "GEOD": "earthObservation",
+    "SCI": "science", "BIO": "science", "MGRAV": "science", "PLAN": "deepSpace",
+    "SS": "spaceflight", "TECH": "technology", "EDU": "technology", "CAL": "calibration",
+    "SIG": "other", "EW": "other", "INF": "other", "MISC": "other", "RV": "other", "TARG": "other",
+    "WEAPON": "other", "RB": "nonPayload",
+}
 
 
 def build(paths):
-    groups = {key: set() for key in ("station", *dict.fromkeys(MISSIONS.values()))}
+    groups = {key: set() for key in ("station", *MISSIONS.values(), *OTHER_MISSIONS.values())}
     editions = {}
     for path in paths:
         with path.open(encoding="utf-8") as source:
@@ -25,7 +32,7 @@ def build(paths):
                 if not re.fullmatch(r"S\d+", code):
                     continue
                 # A question mark denotes an uncertain assignment in GCAT.
-                categories = {v.rstrip("*") for v in row["Category"].strip().split("/")}
+                categories = [v.rstrip("*") for v in row["Category"].strip().split("/")]
                 # SS also covers crew vehicles; use the station programs and Skylab workshop.
                 if "SS" in categories and (row["Program"].strip() in STATION_PROGRAMS or code == "S06633"):
                     groups["station"].add(int(code[1:]))
@@ -34,7 +41,12 @@ def build(paths):
                     if mission in categories:
                         groups[group].add(int(code[1:]))
                         break
-    if not all(groups.values()):
+                else:
+                    for mission in categories:
+                        if mission in OTHER_MISSIONS:
+                            groups[OTHER_MISSIONS[mission]].add(int(code[1:]))
+                            break
+    if not all(groups[k] for k in ("station", *MISSIONS.values())):
         raise ValueError("Incomplete mission catalog")
     return {"credit": "Jonathan C. McDowell, General Catalog of Artificial Space Objects",
             "sources": editions, "missions": {k: sorted(v) for k, v in groups.items()}}

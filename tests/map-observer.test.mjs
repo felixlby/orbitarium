@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
+import { geoidHeightM } from '../web/map/geoid.js';
 import { diameterOf, fluxRatio, visualMagnitude, lambertPhase } from '../web/map/photometry.js';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -54,4 +55,14 @@ test('range and peak report coverage limits even for always-up objects',async()=
   const r=await findPass(()=>30,[[0,76000]],15000);
   assert.equal(r.rise,null);assert.equal(r.set,null);assert.equal(r.elevation,30);
   assert.equal(await findPass(()=>1,[[0,30]],1,()=>true),null);
+});
+
+test('site height is applied along local up, including negative heights and EGM96 offsets',()=>{
+  const pole=geodeticSite(90,0,1800);
+  assert.ok(Math.abs(pole.position[2]-6358.552314245)<1e-8);
+  const coast=geodeticSite(0,90,-100);
+  assert.ok(Math.abs(lookAngles(coast,0,6878.137,0).range-500.1)<1e-9);
+  assert.ok(Math.abs(geoidHeightM(0,0)-17.16158)<0.05);
+  assert.ok(Math.abs(geoidHeightM(-90,45)+29.53385)<0.05);
+  assert.equal(geoidHeightM(34.5,-180),geoidHeightM(34.5,180));
 });

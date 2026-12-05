@@ -2,6 +2,7 @@ import { bodyTags } from './markers.js';
 import { bindDirectory } from './directory.js';
 import { defaultVisibility } from './visibility.js';
 import { defaultSkyAppearance } from './catalog-stars.js';
+import { defaultMapLayers } from './map-layers.js';
 import { bindYearAxis } from './year-axis.js';
 import { defaultOrbitSettings, changeOrbitSettings } from './orbit-settings.js';
 import { configuration, initialSettings, preference, savePreference } from './preferences.js';
@@ -9,7 +10,7 @@ import { configuration, initialSettings, preference, savePreference } from './pr
 const day = new Intl.DateTimeFormat('en-GB',{weekday:'short',day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'});
 const arrowRates = [2,4,8,16,32,64];
 
-export function bindWorkspace(root, canvas, getView, settingsApi, onPanel) {
+export function bindWorkspace(root, canvas, getView, settingsApi, onPanel, onOrbitWindow) {
   const find = selector => root.querySelector(selector);
   const all = selector => [...root.querySelectorAll(selector)];
   const workspace = find('.orbit-workspace'), sidebar = find('.orbit-sidebar'), quick = find('.orbit-quick');
@@ -22,9 +23,22 @@ export function bindWorkspace(root, canvas, getView, settingsApi, onPanel) {
   const yearAxis = bindYearAxis(find('.orbit-year-axis'),range,seek);
   let orbitSettings=initialSettings('orbits',defaultOrbitSettings,changeOrbitSettings);
   yearAxis.setDays(orbitSettings.timelineDays);
+  yearAxis.setGain(orbitSettings.scrubGain);
   const narrow = matchMedia('(max-width:620px)');
   let displayedSecond, referenceWorld;
   const directory = bindDirectory(root,getView,() => { if (narrow.matches) selectPanel(''); });
+  const inspector=find('.orbit-inspector'), credits=find('[data-provenance]');
+  const creditHome=document.createComment('map credits');
+  credits.before(creditHome);
+  const wide=matchMedia('(min-width:861px)');
+  function syncDock() {
+    const docked=wide.matches && !inspector.hidden && inspector.dataset.collapsed!=='true';
+    root.classList.toggle('with-floating-inspector',docked);
+    if (docked && credits.parentElement!==inspector) inspector.append(credits);
+    if (!docked && credits.parentElement===inspector) creditHome.after(credits);
+  }
+  new MutationObserver(syncDock).observe(inspector,{attributes:true,attributeFilter:['hidden','data-collapsed']});
+  wide.addEventListener('change',syncDock);
 
   function selectPanel(name) {
     directory.closePalette();
@@ -99,7 +113,9 @@ export function bindWorkspace(root, canvas, getView, settingsApi, onPanel) {
     orbitSettings=changeOrbitSettings(orbitSettings,update);
     savePreference('orbits',orbitSettings);
     yearAxis.setDays(orbitSettings.timelineDays);
+    yearAxis.setGain(orbitSettings.scrubGain);
     getView()?.setTrailSettings(orbitSettings);
+    onOrbitWindow?.();
     syncSettings();
   }
   function syncSettings() {
@@ -141,7 +157,7 @@ export function bindWorkspace(root, canvas, getView, settingsApi, onPanel) {
     }
     const value = input.type === 'checkbox' ? input.checked : input.type === 'range' || input.type === 'number' ? Number(input.value) : input.value;
     if (Object.hasOwn(defaultOrbitSettings,name)) {
-      if (input.type!=='number') applyOrbitSettings({[name]:name==='timelineDays' ? Number(value) : value});
+      if (input.type!=='number') applyOrbitSettings({[name]:['timelineDays','scrubGain'].includes(name) ? Number(value) : value});
     } else if (Object.hasOwn(defaultVisibility,name)) settingsApi.setSatelliteVisibility({[name]:value});
     else if (Object.hasOwn(defaultSkyAppearance,name)) settingsApi.setSkyAppearance({[name]:value});
     else if (Object.hasOwn(settingsApi.getMapLayers(),name)) settingsApi.setMapLayers({[name]:value});
@@ -155,7 +171,7 @@ export function bindWorkspace(root, canvas, getView, settingsApi, onPanel) {
   form.addEventListener('reset',() => requestAnimationFrame(() => {
     settingsApi.setSatelliteVisibility({...defaultVisibility,...configuration.visibility});
     settingsApi.setSkyAppearance({...defaultSkyAppearance,...configuration.sky});
-    settingsApi.setMapLayers({borders:false,placeNames:false,constellations:false,...configuration.layers});
+    settingsApi.setMapLayers({...defaultMapLayers,...configuration.layers});
     applyOrbitSettings({...defaultOrbitSettings,...configuration.orbits});
     for (const input of references) input.checked=(configuration.references || []).includes(input.value);
     savePreference('references',references.filter(field=>field.checked).map(field=>field.value));
@@ -250,6 +266,15 @@ export function bindWorkspace(root, canvas, getView, settingsApi, onPanel) {
   syncSettings(); updatePlayback();
   return {
     selectPanel, syncSettings, setBody, updateTime,
+    openTonightPass(id,time) {
+      const view=getView();
+      if (!view?.catalog.byId.has(id)) return;
+      if (!wide.matches) selectPanel('');
+      view.select(id);
+      seek(time,true);
+      if (inspector.dataset.collapsed==='true') find('[data-toggle-inspector]').click();
+      requestAnimationFrame(()=>find('[data-pass-chart]').scrollIntoView({block:'nearest'}));
+    },
     showSelection:directory.showSelection,
     useCatalog(catalog,epoch,preserveView) {
       referenceWorld = catalog.world;

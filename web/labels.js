@@ -81,6 +81,10 @@ export class Labels {
           if (b.y >= 4 && b.y + height <= h - 4 && n < best && !occupied.collidesHard(b)) { best = n; box = b; }
         }
       }
+      if (!box && c.required) {
+        box = {x:Math.max(4,Math.min(w-width-4,c.x+near[0][0])),
+          y:Math.max(4,Math.min(h-height-4,c.y+near[0][1])),width,height};
+      }
       if (!box) { it.el.hidden = true; continue; }
       occupied.add(box); shown.add(c.key); if (!c.free) count++;
       it.el.style.transform = `translate(${Math.round(box.x)}px,${Math.round(box.y)}px)`;

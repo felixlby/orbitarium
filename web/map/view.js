@@ -8,6 +8,7 @@ import { MapTrail, trailLookaheadMs } from './trail.js';
 import { PinnedTrails } from './pinned-trails.js';
 import { defaultOrbitSettings, trailSpan } from './orbit-settings.js';
 import { MapLayers } from './map-layers.js';
+import { GroundLayers } from './ground-layers.js';
 import { MapMarkers, bodyTags } from './markers.js';
 import { photosphere } from './photosphere.js';
 import { AtmospherePass } from '../atmosphere/pass.js';
@@ -202,6 +203,7 @@ export class OrbitMap {
     this.epoch = Math.max(t0,Math.min(t1,time));
     this.started = performance.now();
     this.pinned.reset();
+    this.groundLayers?.resetWindow();
     this.redraw = true;
   }
   setPlayback(direction,rate = this.rate,time = this.lastTime ?? this.timeAt()) {
@@ -209,6 +211,7 @@ export class OrbitMap {
     this.started = performance.now();
     this.direction = direction;
     this.rate = rate;
+    if (!direction) this.groundLayers?.resetWindow();
     this.redraw = true;
   }
   setFrame(frame) {
@@ -233,6 +236,8 @@ export class OrbitMap {
     const previous=this.trailSettings;
     if (['trailStyle','trailWindow','pastHours','futureHours'].every(key=>previous[key]===settings[key])) return;
     this.trailSettings=settings;
+    this.groundLayers?.resetWindow();
+    this.projectAgain=true;
     this.clearLines();
     this.pinned.configure(settings);
     const dashed=settings.trailStyle==='dashed';
@@ -253,10 +258,16 @@ export class OrbitMap {
   setPinnedTrails(targets) {
     this.detailedTrails=targets.length<=12 ? targets : [];
     this.pinned.set(targets.length<=12 ? [] : targets);
+    if (this.markers) this.markers.trailIds=targets.map(target=>target.id);
     this.redraw=true;
   }
   setMapLayers(settings) {
     this.mapLayers.set(settings);
+    this.projectAgain=this.redraw=true;
+  }
+  setGroundLayers(settings) {
+    this.groundLayers ??= new GroundLayers();
+    this.groundLayers.set(settings);
     this.projectAgain=this.redraw=true;
   }
   setSkyAppearance(settings) {
@@ -368,7 +379,7 @@ export class OrbitMap {
     this.lines.delete(id);
   }
   clearLines() { for (const id of this.lines.keys()) this.clearLine(id); }
-  syncTrails(time) {
+  syncTrails(time,projectionChanged) {
     const deadline = performance.now()+3;
     let pending = false;
     const active = new Set();
@@ -392,6 +403,7 @@ export class OrbitMap {
     }
     for (const target of this.lines.keys()) if (!active.has(target)) this.clearLine(target);
     const head = new THREE.Vector3();
+    const strength=target=>this.markers.orbitStrength(target,this.bodies,this.camera.position);
     for (const target of active) {
       if (target===this.referenceTargets.moon) head.copy(this.bodies.moon.position);
       else head.fromArray(this.markers.positions,3*this.markers.index.get(target.id));
@@ -415,9 +427,13 @@ export class OrbitMap {
         if (entry.job) pending=true;
       }
       const pixel=2*this.camera.position.distanceTo(head)/(this.height*this.camera.projectionMatrix.elements[5]);
-      for (const line of entry.runs) line.update(time,entry.span,head,pixel);
+      const light=target===this.referenceTargets.moon ? 1 : strength(target);
+      for (const line of entry.runs) {
+        line.material.opacity=.94*light;
+        line.update(time,entry.span,head,pixel);
+      }
     }
-    return this.pinned.update(this.catalog,time,this.height*this.camera.projectionMatrix.elements[5]/2) || pending;
+    return this.pinned.update(this.catalog,time,this.height*this.camera.projectionMatrix.elements[5]/2,strength,projectionChanged) || pending;
   }
   frame(stamp) {
     if (!this.catalog || !this.width || !this.height) return;
@@ -446,8 +462,9 @@ export class OrbitMap {
     this.updateNavigation(stamp,newMarkers);
     this.controls.update();
     if (!moved && !newMarkers && !this.redraw) return;
+    const ground=this.groundLayers?.update(this.catalog,this.catalog.byId.get(this.selected),time,this.trailSettings,this.bodies.earth);
     this.camera.updateMatrixWorld();
-    const refreshBackdrop = moved || this.projectAgain;
+    const refreshBackdrop = moved || this.projectAgain || ground?.changed;
     if (refreshBackdrop) refineEarthImagery(this);
     const reproject = refreshBackdrop || newMarkers;
     if (reproject) {
@@ -463,7 +480,7 @@ export class OrbitMap {
     }
     this.mapLayers.drawLabels(this.overlay,this.camera,this.bodies,this.width,this.height,this.markers.rects);
     this.canvas.style.cursor = this.hovered ? 'pointer' : 'grab';
-    const trailsPending=this.syncTrails(time);
+    const trailsPending=this.syncTrails(time,reproject);
     const drawBackground = ()=>{
       this.renderer.clear(); this.sky.render(this.renderer,this.camera); this.renderer.clearDepth();
       this.renderer.render(this.scene,this.camera);
@@ -472,7 +489,7 @@ export class OrbitMap {
       refreshBackdrop || Boolean(this.following),drawBackground);
     this.renderer.render(this.overlays,this.camera);
     this.atmosphere.present(this.renderer);
-    this.redraw = trailsPending;
+    this.redraw = trailsPending || ground?.pending;
     return true;
   }
 }

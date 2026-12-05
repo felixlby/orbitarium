@@ -1,5 +1,5 @@
 import { mapEphemeris } from '../ephemeris.js';
-import { catalogCheckCount, openStaticCatalog, previewCatalog } from '../data/live-catalog.js';
+import { catalogCheckCount, openStaticCatalog, previewCatalog, sidecar } from '../data/live-catalog.js';
 import { checkedTrack, mergeTracks, readPackage } from '../data/package.js';
 import { readCatalogFiles, fromStoredTles, saveCatalog } from '../leo/catalog-import.js';
 import { loadTLEFromURL, mergeRecord, TLE_SOURCES } from '../orbits/tle-loader.js';
@@ -39,6 +39,25 @@ function databaseEdition(base,snapshot) {
   return {...pack,targets:[...targets.values()]};
 }
 
+async function addPublishedMetadata(pack) {
+  if (pack.targets.some(row=>row.source==='catalog' && (row.obj_type==null || row.sources==null || row.links==null))) {
+    // Only recover metadata from the matching edition of the published catalog.
+    try {
+      const response=await fetch('/data/catalog.js',{signal:AbortSignal.timeout(5000)});
+      if (!response.ok) return pack;
+      const edition=sidecar(await response.text(),'catalog');
+      if (edition.built_utc!==pack.manifest.built) return pack;
+      const entries=new Map(edition.targets.map(row=>[row.id,row]));
+      return {...pack,targets:pack.targets.map(row=>{
+        const native=entries.get(row.id);
+        return native ? {...row,obj_type:row.obj_type ?? native.obj_type,sources:row.sources ?? native.sources,
+          links:row.links ?? native.links} : row;
+      })};
+    } catch { /* Packages without matching metadata still provide their orbits. */ }
+  }
+  return pack;
+}
+
 // Each network request is bounded even though unrelated targets and the playhead are not.
 // Both local vector services accept a 30-day request. Horizons needs whole-minute endpoints.
 export function trajectoryRequestWindow(time) {
@@ -48,7 +67,8 @@ export function trajectoryRequestWindow(time) {
 
 function trackRow({id,source,name,track,metadata},previous) {
   const row = {...previous,id,name:previous?.name || name,regime:previous?.regime || metadata.regime || 'OTHER',
-    source,track:mergeTracks(previous?.track,track),...metadata};
+    source:previous?.source === 'mission' ? 'mission' : source,track:mergeTracks(previous?.track,track),...metadata};
+  if (source === 'mission') delete row.dataOrigin;
   if (row.sat) { row.alternate = {sat:row.sat}; delete row.sat; }
   return row;
 }
@@ -162,7 +182,7 @@ export function bindImports(root, {getPack, install, getTime, selectPanel, onPac
   const progress = find('[data-import-progress]');
   const tleList = find('[data-tle-source]'), missions = find('[data-mission]'), listCandidates = find('[data-candidate-list]');
   const usePublished = find('[data-use-published]'), packageLabel = find('[data-active-package]');
-  let scope = publishedScope, loadedRevision, base, baseDigest;
+  let scope = publishedScope, loadedRevision, base, baseDigest, baseScope;
   let busy = false, missionList = [], allMissions;
   for (const [id,{name}] of Object.entries(TLE_SOURCES)) tleList.add(new Option(name,id));
   tleList.value = 'stations';
@@ -183,7 +203,7 @@ export function bindImports(root, {getPack, install, getTime, selectPanel, onPac
     listCandidates.hidden = !online || source !== 'mpc';
     const local = {package:'Choose ZIP…',tle:'Choose TLE files…',folder:'Choose TLE folder…'};
     const labels = {celestrak:'Fetch catalog',sscweb:missionList.length ? 'Fetch trajectory' : 'List missions',
-      mpc:'Fetch trajectory',horizons:'Fetch trajectory',catalog:'Update catalog'};
+      mpc:'Fetch trajectory',horizons:'Fetch trajectory',catalog:'Update catalog',mission:'Refresh mission ephemerides'};
     action.textContent = online ? labels[source] : local[method.value];
     action.disabled = busy;
     listCandidates.disabled = busy;
@@ -222,6 +242,22 @@ export function bindImports(root, {getPack, install, getTime, selectPanel, onPac
 
   async function fetchOnline() {
     const channel = provider.value;
+    if (channel === 'mission') {
+      showProgress('Checking official mission products…');
+      let status = await json('/api/library/missions',{method:'POST',
+        headers:{'Content-Type':'application/json'},body:'{}'});
+      while (status.running) {
+        await new Promise(resolve=>setTimeout(resolve,2500));
+        status = await json('/api/library/missions');
+      }
+      if (status.result?.error) throw new Error(status.result.error);
+      await loadDatabase(true);
+      const {targets=[],errors=[]} = status.result || {};
+      report(targets.length+' targets with official products'+(errors.length ? ' · '+errors.length+' product checks incomplete' : '')+
+        (scope!==publishedScope ? ' · Saved to the published catalog' : ''));
+      feedback.title = errors.map(item=>item.target+' · '+item.error).join('\n');
+      return;
+    }
     if (channel === 'catalog') {
       showProgress('Checking catalog publication…');
       await json('/api/catalog',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
@@ -311,14 +347,17 @@ export function bindImports(root, {getPack, install, getTime, selectPanel, onPac
   async function loadDatabase(preserve=false) {
     if (!preserve) showProgress('Reading local orbit database…');
     const snapshot=await getSnapshot();
-    if (snapshot.active!==baseDigest) {
+    if (snapshot.active!==baseDigest || snapshot.scope!==baseScope) {
       const response=await fetch('/api/library/packages/'+snapshot.active,{cache:'no-cache'});
       if (!response.ok) throw new Error('The selected package is unavailable in the local database.');
       base=await readPackage(await response.arrayBuffer());
+      if (snapshot.scope===publishedScope) base=await addPublishedMetadata(base);
       baseDigest=snapshot.active;
+      baseScope=snapshot.scope;
       missionList=[]; missions.disabled=true;
     }
-    await install(databaseEdition(base,snapshot),preserve,showProgress);
+    const edition=databaseEdition(base,snapshot);
+    await install({...edition,manifest:{...edition.manifest,name:snapshot.name}},preserve,showProgress);
     loadedRevision=snapshot.revision;
     scope=snapshot.scope;
     packageLabel.textContent='Active package: '+snapshot.name;

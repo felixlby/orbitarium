@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
+import { elementOrigin } from '../../web/data/package.js';
 
 // A scheduled rebuild of identical inputs must keep its immutable asset URLs.
 const archiveOptions = {level:6,mtime:new Date(2000,0,1)};
@@ -64,7 +65,7 @@ export async function buildLiveBackup(packed, folder, data, preview=false) {
     const [l1,l2] = value(ref);
     const key = Math.floor(Number(row.norad)/2000);
     if (!shards.has(key)) shards.set(key,[]);
-    shards.get(key).push([String(row.norad), row.name, l1, l2]);
+    shards.get(key).push([String(row.norad),row.name,l1,l2,row.category ?? 'unknown',elementOrigin(ref,manifest)]);
   }
   const groups = [];
   for (const [key,rows] of shards) {
@@ -77,6 +78,7 @@ export async function buildLiveBackup(packed, folder, data, preview=false) {
     ...(core ? {previewCore:{meta:core.meta,earth:core.earth,moon:{radius_km:core.moon.radius_km},sun:{}}} : {}),
     mirror,built:manifest.built, updated:manifest.databaseUpdated || manifest.packaged,
     sampledIds:baseline.filter(r=>r.orbit?.kind==='samples').map(r=>r.id),
+    archivedIds:baseline.filter(r=>r.archivedCatalogUtc).map(r=>r.id),
     cislunar:await samplePackage('cislunar',baseline),
     supplement:local.length ? await samplePackage('local',local) : null,
     tle:await asset('elements','json',strToU8(JSON.stringify(groups))),

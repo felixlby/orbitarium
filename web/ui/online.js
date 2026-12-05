@@ -2,9 +2,65 @@ import { utc } from './format.js';
 import { decodeTrack } from '../loader.js';
 import { listMissions, fetchTrajectory } from '../orbits/sscweb.js';
 import { decodeArc, isDesktop, publishedScope, saveArc } from '../data/import-store.js';
+import { mergeTracks } from '../data/package.js';
+import { sampleSegment, sampleTrack } from '../states.js';
 
 const isoShort = value => Number.isFinite(Date.parse(value)) ? utc(Date.parse(value)).slice(0, 16) : 'unknown';
 const spacecraftId = /^-[1-9]\d{0,8}$/;
+
+// The Inspector trail renderer uses regular grids and a single anchor per target.
+export function inspectorTrack(world, track, center) {
+  const segments = [], moon = new Float64Array(6);
+  for (const seg of track.segments) {
+    const start = Math.max(world.t0,seg.t0_ms), end = Math.min(world.t1,seg.t1_ms);
+    if (start >= end) continue;
+    const changeCenter = (seg.center ?? track.center) !== center;
+    if (!changeCenter && seg.gridStart == null && start === seg.t0_ms && end === seg.t1_ms) {
+      segments.push(seg);
+      continue;
+    }
+    const grid = seg.gridStart ?? seg.t0_ms, step = seg.step_s * 1000;
+    const first = grid + Math.ceil((start-grid)/step)*step, last = grid + Math.floor((end-grid)/step)*step;
+    const edges = [...new Set([start,...[first,last].filter(t=>start<t && t<end),end])].sort((a,b)=>a-b);
+    for (let k=0; k+1<edges.length; k++) {
+      const left=edges[k], right=edges[k+1], n=left===first && right===last ? Math.round((right-left)/step)+1 : 2;
+      const dt=(right-left)/(n-1), rv=new Float64Array(6*n);
+      const sigma=seg.sigma && new Float32Array(n);
+      for (let i=0; i<n; i++) {
+        const time=left+i*dt;
+        sampleSegment(seg,time,rv,6*i);
+        if (sigma) sigma[i]=seg.sigma[Math.round((time-grid)/step)];
+        if (changeCenter) {
+          sampleTrack(world.moonTrack,time,moon);
+          for (let j=0; j<6; j++) rv[6*i+j] += (center==='moon' ? -1 : 1)*moon[j];
+        }
+      }
+      segments.push({...seg,t0_ms:left,t1_ms:right,n,step_s:dt/1000,rv,sigma,center,
+        gridStart:undefined,sub:undefined,join:'gap',openStart:left===seg.t0_ms && seg.openStart,
+        openEnd:right===seg.t1_ms && seg.openEnd});
+    }
+  }
+  return {...track,center,segments,t0_ms:segments[0]?.t0_ms,t1_ms:segments.at(-1)?.t1_ms};
+}
+
+export function restoreMissionTracks(world, savedArcs) {
+  const pending = new Map();
+  for (const wire of savedArcs) {
+    if (wire.source !== 'mission') continue;
+    const target = world.byId.get(wire.id);
+    if (!target) continue;
+    const {track} = decodeArc(wire);
+    if (track.t0_ms >= world.t1 || track.t1_ms <= world.t0) continue;
+    pending.set(target,mergeTracks(pending.get(target) || target.track,track));
+  }
+  for (const [target,track] of pending) {
+    const fitted = inspectorTrack(world,track,target.track?.center || track.center);
+    if (!fitted.segments.some(seg=>seg.product)) continue;
+    target.track = fitted;
+    target.draw = true;
+  }
+  return pending.size;
+}
 
 function sscTarget(world, mission) {
   const normalize = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');

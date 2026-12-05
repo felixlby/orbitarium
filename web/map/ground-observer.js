@@ -4,12 +4,15 @@ import { sunlightFraction } from '../solar.js';
 
 const rad=Math.PI/180;
 const a=6378.137, flattening=1/298.257223563, e2=flattening*(2-flattening);
-export function geodeticSite(lat,lon) {
+export function geodeticSite(lat,lon,heightM=0) {
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat)>90 || Math.abs(lon)>180)
     throw new RangeError('Latitude or longitude outside WGS84 bounds.');
   const phi=lat*rad, lambda=lon*rad, cp=Math.cos(phi), sp=Math.sin(phi), cl=Math.cos(lambda), sl=Math.sin(lambda);
   const n=a/Math.sqrt(1-e2*sp*sp);
-  return {lat,lon,position:[n*cp*cl,n*cp*sl,n*(1-e2)*sp], east:[-sl,cl,0],north:[-sp*cl,-sp*sl,cp],up:[cp*cl,cp*sl,sp]};
+  if (!Number.isFinite(heightM)) throw new RangeError('Invalid ellipsoid height.');
+  const h=heightM/1000;
+  return {lat,lon,heightM,position:[(n+h)*cp*cl,(n+h)*cp*sl,(n*(1-e2)+h)*sp],
+    east:[-sl,cl,0],north:[-sp*cl,-sp*sl,cp],up:[cp*cl,cp*sl,sp]};
 }
 
 // Height along the WGS84 surface normal. The projection also works at either pole.
@@ -31,6 +34,17 @@ export function lookAngles(site,x,y,z) {
   return {azimuth:(Math.atan2(e,n)/rad+360)%360,elevation:Math.atan2(u,Math.hypot(e,n))/rad,range:Math.hypot(x,y,z)};
 }
 
+export function siteSunAltitude(world,site) {
+  const sun=new Float64Array(6), solar=new THREE.Vector3();
+  const q=new THREE.Quaternion(), q0=q.clone(), q1=q.clone();
+  return time=>{
+    if (!world.sunTrack || !sampleTrack(world.sunTrack,time,sun)) return null;
+    world.earthQuaternion(time,q,q0,q1).invert();
+    solar.set(sun[0],sun[2],-sun[1]).applyQuaternion(q);
+    return lookAngles(site,solar.x,-solar.z,solar.y).elevation;
+  };
+}
+
 // Input states are geocentric ICRF. earthQuaternion maps Earth-fixed scene axes
 // (X,Z,-Y) into inertial scene axes. Rotate back before applying the ENU basis.
 export function groundObserver(catalog,target,site) {
@@ -43,7 +57,7 @@ export function groundObserver(catalog,target,site) {
     r.set(state[0],state[2],-state[1]).applyQuaternion(q);
     const angles=lookAngles(site,r.x,-r.z,r.y);
     if (!lighting) return angles;
-    if (!sampleTrack(world.sunTrack,time,sun)) return angles;
+    if (!world.sunTrack || !sampleTrack(world.sunTrack,time,sun)) return angles;
     solar.set(sun[0],sun[2],-sun[1]).applyQuaternion(q);
     angles.sunElevation=lookAngles(site,solar.x,-solar.z,solar.y).elevation;
     const vx=site.position[0]-r.x, vy=site.position[1]+r.z, vz=site.position[2]-r.y;
@@ -75,13 +89,13 @@ export async function findPass(elevationAt,intervals,stepMs,cancelled=()=>false)
   let slice=performance.now(), sampled=false;
   for (const [from,to] of intervals) {
     if (from>to) continue;
-    let last=from, h0=elevationAt(from), preH=null, preT, rise=null, best=from, bestH=h0, active=h0!=null && h0>0;
+    let last=from, h0=elevationAt(from), preH=null, preT, rise=null, firstVisible=from, best=from, bestH=h0, active=h0!=null && h0>0;
     sampled ||= h0!=null;
     function result(end,set) {
       const begin=rise ?? Math.max(from,best-stepMs);
       const t=peak(Math.max(begin,best-stepMs),Math.min(end,best+stepMs));
       const at=elevationAt(t);
-      return {rise,set,peak:at>bestH?t:best,elevation:Math.max(bestH,at??-90),end};
+      return {rise,set,begin:rise ?? firstVisible,peak:at>bestH?t:best,elevation:Math.max(bestH,at??-90),end};
     }
     while (last<to) {
       if (cancelled()) return null;
@@ -95,10 +109,13 @@ export async function findPass(elevationAt,intervals,stepMs,cancelled=()=>false)
       // Refine a below-horizon local maximum to detect short grazing passes.
       if (!active && preH!=null && h0!=null && h!=null && h0<=0 && preH<h0 && h<h0 && h<=0) {
         const top=peak(preT,t), topH=elevationAt(top);
-        if (topH>0) return {rise:root(preT,top,true),peak:top,elevation:topH,set:root(top,t,false),end:t};
+        if (topH>0) {
+          const rise=root(preT,top,true), set=root(top,t,false);
+          return {rise,begin:rise ?? top,peak:top,elevation:topH,set,end:set ?? top};
+        }
       }
       if (h!=null && h>0) {
-        if (!active) { rise=h0==null ? null : root(last,t,true); active=true; best=t; bestH=h; }
+        if (!active) { rise=h0==null ? null : root(last,t,true); active=true; firstVisible=t; best=t; bestH=h; }
         else if (h>bestH) { best=t; bestH=h; }
       }
       preH=h0; preT=last; last=t; h0=h;
@@ -112,7 +129,7 @@ export function passIntervals(target,start,end) {
   if (!target.track) return target.sat ? [[Math.max(start,target.sat.earliestMs ?? start),end]] : [];
   const runs=[];
   for (const seg of target.track.segments) {
-    const from=Math.max(start,seg.t0_ms+(seg.openStart?1:0)), to=Math.min(end,seg.t1_ms);
+    const from=Math.max(start,seg.t0_ms+(seg.openStart?1:0)), to=Math.min(end,seg.t1_ms-(seg.openEnd?1:0));
     if (to<from) continue;
     const last=runs.at(-1);
     if (last && from<=last[1]+1 && seg.join!=='gap') last[1]=Math.max(last[1],to);

@@ -1,5 +1,6 @@
 // Classic-script sidecars (ARCHITECTURE §3.2, §11): CLE.register(name, payload) works on file://, where fetch and
 // ES modules do not. A boot snippet in the page queues registrations made before the bundle runs.
+import { calibrateProduct } from './data/mission-product.js';
 const store = Object.create(null);
 
 export function installRegister(root = globalThis) {
@@ -27,14 +28,15 @@ export function decode(text, dtype) {
 }
 
 // §11 Track: segment src indexes track.srcs (a string in the viewer fixture); sigma_km / jump_km only when present.
-export function decodeTrack(track) {
+export function decodeTrack(track,retrievedUtc) {
   if (!track) return null;
   const srcs = track.srcs || [];
   const segments = track.segments.map(s => {
     const rv = decode(s.rv, track.dtype), src = typeof s.src === 'number' ? srcs[s.src] : s.src;
     if (rv.length !== s.n * 6) throw new Error(`segment ${src}: ${rv.length} values for n=${s.n}`);
     return { t0_ms: s.t0_ms, step_s: s.step_s, n: s.n, t1_ms: s.t0_ms + (s.n - 1) * s.step_s * 1000, rv,
-      sigma: decode(s.sigma_km, 'f32'), src, quality: s.quality, join: s.join_before, jump_km: s.jump_km || 0 };
+      sigma: decode(s.sigma_km, 'f32'), src, quality: s.quality, join: s.join_before, jump_km: s.jump_km || 0,
+      product: calibrateProduct(s.product,src,retrievedUtc) };
   });
   return { center: track.center, dtype: track.dtype, segments, t0_ms: segments[0]?.t0_ms, t1_ms: segments.at(-1)?.t1_ms };
 }

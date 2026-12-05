@@ -107,7 +107,7 @@ try {
         mapTextureSizes.has(payload('map-image-'+name)?.length)) &&
         decodedMapSizes.has(payload('map-image-moon_4096')?.length) && window.drawnStars===JSON.parse(payload('map-stars')).n;
     },null,{timeout:60000});
-    assert.deepEqual(imageRequests,[]);
+    assert.deepEqual(imageRequests.filter(url=>!/earth-(?:day|night)-8192-[a-f0-9]{16}\.jpg$/.test(url)),[]);
     console.log('Embedded 4K maps and full star catalog rendered with external image requests stalled.');
   } finally { releaseKeep(); release(); }
   // Intentional stalls above consume providers' timeout budgets on slow software-rendered CI.
@@ -137,10 +137,10 @@ try {
   await page.getByRole('searchbox').fill('25544');
   await page.locator('.orbit-target-button').filter({hasText:'NORAD 25544'}).first().click();
   const selected=await page.locator('#map').getAttribute('aria-label');
-  await page.getByRole('button',{name:'Collapse Inspector'}).click();
+  await page.getByRole('button',{name:'Collapse Introduction'}).click();
   assert.equal(await page.locator('#orbit-inspector-details').isVisible(),false);
   assert.equal(await page.locator('#map').getAttribute('aria-label'),selected);
-  await page.getByRole('button',{name:'Expand Inspector'}).click();
+  await page.getByRole('button',{name:'Expand Introduction'}).click();
   assert.equal(await page.locator('#orbit-inspector-details').isVisible(),true);
   const issOrbit=await page.locator('[data-target-solution]').textContent();
   assert.match(issOrbit,/ISS shared orbit · NORAD/);
@@ -149,5 +149,34 @@ try {
   assert.match(await page.locator('#map').getAttribute('aria-label'),/UNITY/i);
   assert.equal(await page.locator('[data-target-solution]').textContent(),issOrbit);
   console.log('Zarya and Unity:',issOrbit);
+  await page.locator('[data-page="observe"]').click();
+  await page.locator('[data-lat]').fill('31.23');
+  await page.locator('[data-lon]').fill('121.47');
+  await page.locator('[data-site-name]').fill('Shanghai');
+  await page.locator('[data-save-site]').click();
+  await page.locator('[data-page="tonight"]').click();
+  await page.locator('[data-night-sun]').fill('90');
+  await page.locator('[data-night-light]').selectOption('any');
+  await page.locator('[data-night-search]').click();
+  await page.locator('[data-night-result]').first().click({timeout:60000});
+  await page.waitForFunction(()=>document.querySelector('[data-pass]').textContent.includes('Observing window (gold)'));
+  const sky=page.locator('[data-pass-sky]');
+  const bare=await sky.evaluate(c=>c.toDataURL());
+  await page.locator('[data-pass-equatorial]').check();
+  const equatorial=await sky.evaluate(c=>c.toDataURL());
+  assert.notEqual(equatorial,bare);
+  await page.locator('[data-pass-horizon]').check();
+  assert.notEqual(await sky.evaluate(c=>c.toDataURL()),equatorial);
+  const [png]=await Promise.all([page.waitForEvent('download'),page.locator('[data-download-pass]').click()]);
+  assert.match(png.suggestedFilename(),/UTC\.png$/);
+  const raster=await readFile(await png.path());
+  assert.deepEqual([raster.readUInt32BE(16),raster.readUInt32BE(20)],[2400,2400]);
+  const dock=await page.locator('.orbit-inspector').boundingBox();
+  const viewport=page.viewportSize();
+  assert.ok(dock.height>viewport.height*.85 && dock.y>0 && dock.y+dock.height<viewport.height);
+  assert.ok(dock.x+dock.width<viewport.width);
+  assert.match(await page.locator('.orbit-year-axis').evaluate(canvas=>getComputedStyle(canvas).maskImage),/gradient/);
+  assert.equal(await page.locator('.orbit-inspector [data-provenance]').count(),1);
+  console.log('Hosted observing window and full pass PNG:',png.suggestedFilename());
   assert.deepEqual(errors,[]);
 } finally { await browser.close(); if (!remote) server.close(); }

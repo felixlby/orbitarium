@@ -16,6 +16,39 @@ test('trajectory requests follow the playhead, including dates before the packag
   assert.equal(end, Date.UTC(2010,9,27,3,12));
 });
 
+test('publishing retains removed stable identities, historical samples and fresh same-NORAD elements across editions',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'orbitarium-history-'));
+  try {
+    await writeFile(join(dir,'core.js'),await readFile(new URL('../dist/data/core.js',import.meta.url)));
+    const stamp='2026-11-30T12:00:00Z', metadata={id:'historical-probe',name:'Original probe',norad:5,regime:'OTHER'};
+    const track={center:'earth',dtype:'f64',segments:[{t0_ms:1000,n:2,step_s:60,
+      rv:Buffer.from(new Float64Array([7100,1,1,1,1,1,7100,1,1,1,1,1]).buffer).toString('base64')}]};
+    const registration=(key,value)=>writeFile(join(dir,key+'.js'),'CLE.register("'+key+'",'+JSON.stringify(value)+');');
+    const make=async(date,rows,tracks,out,previous,tle)=>{
+      await registration('catalog',{built_utc:date,regimes:[{key:'OTHER',color:'#ffffff'}],targets:rows,chunks:['targets-fixture']});
+      await registration('targets-fixture',{targets:tracks});
+      await buildPackage({data:dir,out,previous,tle});
+    };
+    const first=join(dir,'old.zip'), next=join(dir,'new.zip'), tle=join(dir,'active.tle');
+    const identity={id:'metadata-only',name:'No trajectory',regime:'OTHER'};
+    await make(stamp,[metadata,identity],{[metadata.id]:{track}},first);
+    await writeFile(tle,['VANGUARD','1 00005U 58002B   26317.00642301  .00000402  00000-0  53269-3 0  9999',
+      '2 00005  34.2428 214.9789 1839381  89.5747 291.4184 10.86099202459467'].join('\n'));
+    await make('2026-12-05T12:00:00Z',[],{},next,first,tle);
+    await make('2026-12-06T12:00:00Z',[],{},next,next,tle);
+    const {targets}=await readPackage(await readFile(next));
+    assert.deepEqual(targets.map(r=>r.id).sort(),[metadata.id,identity.id].sort());
+    const probe=targets.find(r=>r.norad), at=new Float64Array(6);
+    assert.equal(probe.archivedCatalogUtc,stamp); assert.equal(probe.alternate.sat.origin,'active.tle');
+    assert.ok(sampleTrack(probe.track,31000,at)); assert.equal(at[0],7100);
+    assert.equal(sampleTrack(probe.track,62000,at),null);
+    assert.equal(targets.find(r=>r.id===identity.id).orbit,null);
+    await make('2026-12-07T12:00:00Z',[metadata],{[metadata.id]:{track}},next,next,tle);
+    const recovered=(await readPackage(await readFile(next))).targets.find(r=>r.id===metadata.id);
+    assert.equal(recovered.archivedCatalogUtc,undefined);
+  } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
 test('updated samples replace only their own intervals and preserve interpolation on the old grid', () => {
   function track(src, center, spans) {
     const segments = spans.map(([start,end]) => ({
@@ -66,4 +99,24 @@ test('the package keeps native coverage and imported arcs outside its original s
     const base = (await sidecar(native.chunk)).targets[native.id].track;
     assert.ok(sampleTrack(merged,base.segments[0].t0_ms,state));
   } finally { await rm(folder,{recursive:true,force:true}); }
+});
+
+test('mission reconstruction wins at both ends regardless of load order and the newest prediction fills the rest', () => {
+  const track = (kind,id,publishedUtc,start,end) => ({center:'earth',t0_ms:start,t1_ms:end,segments:[{
+    t0_ms:start,t1_ms:end,step_s:(end-start)/1000,n:2,src:id,rv:new Float64Array(12),
+    product:{kind,id,publishedUtc},
+  }]});
+  const latest='2026-12-03T00:00:00Z', earlier='2026-12-02T00:00:00Z';
+  const definitive=track('reconstructed','definitive',earlier,1000,3000);
+  const forecast=track('prediction','new forecast',latest,0,5000);
+  const obsolete=track('prediction','obsolete forecast',earlier,0,7000);
+  const archive=track('final','final archive',earlier,-8000,-5000);
+  const pick=(track,t)=>sampleTrack(track,t,new Float64Array(6))?.src;
+  for (const order of [[definitive,forecast,obsolete,archive],[archive,obsolete,forecast,definitive]]) {
+    const merged=order.reduce(mergeTracks,null);
+    for (const [time,id] of [[-6000,'final archive'],[-1000,undefined],[999,'new forecast'],
+      [1000,'definitive'],[3000,'definitive'],[3001,'new forecast'],[5000,'new forecast'],[6000,'obsolete forecast']]) {
+      assert.equal(pick(merged,time),id,String(time));
+    }
+  }
 });

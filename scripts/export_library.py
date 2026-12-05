@@ -1,5 +1,6 @@
 """Export the selected SQLite catalog, including user imports, as a standalone orbitarium/1 ZIP."""
 import argparse
+import gzip
 import hashlib
 import io
 import json
@@ -11,12 +12,24 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from orbitarium import library
-from orbitarium.desktop import run_node
+from orbitarium.desktop import run_node, sidecar
 
 
 def epoch(line):
     year = int(line[18:20])
     return (1900 + year if year >= 57 else 2000 + year, float(line[20:32]))
+
+
+def export_prediction_history(output,target=None):
+    output=Path(output).resolve()
+    output.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        temp=Path(tmp)/"forecast-history"
+        with gzip.open(temp,"wt",encoding="utf-8") as file:
+            for record in library.prediction_history(target=target):
+                file.write(library.compact(record)+"\n")
+        os.replace(temp,output)
+    return output
 
 
 def export_library(output):
@@ -26,6 +39,18 @@ def export_library(output):
     manifest = json.loads(members.pop("manifest.json"))
     catalog = json.loads(members["catalog.json"])
     targets = {row["id"]: row for row in catalog["targets"]}
+    if data["scope"] == "published" and any(
+        row["source"] == "catalog" and any(key not in row for key in ("obj_type", "sources", "links")) for row in targets.values()
+    ):
+        body = library.read_sidecar(None, "catalog.js")
+        edition = sidecar(body, "catalog") if body else {}
+        if edition.get("built_utc") == manifest["built"]:
+            for entry in edition["targets"]:
+                row = targets.get(entry["id"])
+                if row:
+                    for key in ("obj_type", "sources", "links"):
+                        if row.get(key) is None and entry.get(key) is not None:
+                            row[key] = entry[key]
     by_norad = {str(row["norad"]): row for row in targets.values() if row.get("norad")}
     documents = {}
 
@@ -51,6 +76,8 @@ def export_library(output):
         if ref and epoch(document(ref["file"])[ref["key"]][0]) >= epoch(tle["tle1"]):
             continue
         ref = {"kind": "tle", "file": tle_member, "key": key}
+        if tle.get("origin"):
+            ref["origin"] = tle["origin"]
         document(tle_member)[key] = [tle["tle1"], tle["tle2"]]
         if orbit.get("kind") == "samples":
             row["alternateTle"] = ref
@@ -63,15 +90,20 @@ def export_library(output):
         row = targets.get(arc["id"]) or {"id": arc["id"], "name": arc["name"], "regime": "OTHER"}
         orbit = row.get("orbit") or {}
         if orbit.get("kind") == "samples":
-            # A seeded package may already contain this exact solution.
-            if document(orbit["file"])[orbit["key"]] == arc["track"]:
+            # A release used to seed a hosted runner can already contain this daily solution.
+            refs=[orbit,*row.get("priorSampleOrbits",[])]
+            if any(document(ref["file"])[ref["key"]] == arc["track"] for ref in refs):
                 continue
             row.setdefault("priorSampleOrbits", []).append(orbit)
         elif orbit.get("kind") == "tle":
             row["alternateTle"] = orbit
         key = str(index)
         document(arc_member)[key] = arc["track"]
-        row.update(arc["metadata"], source=arc["source"], orbit={"kind":"samples", "file":arc_member, "key":key})
+        source="mission" if row.get("source")=="mission" else arc["source"]
+        ref={"kind":"samples","file":arc_member,"key":key}
+        if arc.get("retrieved"):
+            ref["retrievedUtc"]=arc["retrieved"]
+        row.update(arc["metadata"], source=source, orbit=ref)
         if arc.get("retrieved"):
             row["retrieved"] = arc["retrieved"]
         targets[row["id"]] = row
@@ -96,7 +128,12 @@ def export_library(output):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, default=library.DATA / "exports/orbitarium.zip")
+    modes=parser.add_mutually_exclusive_group()
+    modes.add_argument("--out", type=Path, default=library.DATA / "exports/orbitarium.zip")
+    modes.add_argument("--history-out",type=Path,help="Export archived sampled forecasts as gzip-compressed JSON Lines")
+    parser.add_argument("--target",help="Limit a history export to one catalog target")
     args = parser.parse_args()
+    if args.target and not args.history_out:
+        parser.error("--target requires --history-out")
     library.seed(library.ROOT / "dist", library.ROOT / "build/online")
-    print(export_library(args.out))
+    print(export_prediction_history(args.history_out,args.target) if args.history_out else export_library(args.out))

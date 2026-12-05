@@ -1,14 +1,23 @@
 import { unzipSync, strFromU8 } from 'fflate';
 import { decode, decodeTrack } from '../loader.js';
 import { readTle } from '../orbits/tle-loader.js';
+import legacyElementOrigins from '../assets/legacy-element-origins.json' with {type:'json'};
 
-const sources = new Set(['catalog', 'keeptrack', 'horizons', 'sscweb', 'request']);
+const sources = new Set(['catalog', 'keeptrack', 'horizons', 'sscweb', 'request', 'mission']);
 const limit = 192 * 1024 * 1024;
 
-export function checkedTrack(raw, label) {
+// Two legacy TLE members were matched line-for-line against the published KeepTrack
+// snapshot and the origin-tagged local CelesTrak records. Identify their exact bytes.
+export function elementOrigin(ref, manifest) {
+  if (typeof ref.origin==='string' && ref.origin) return ref.origin;
+  const known=legacyElementOrigins[manifest.files?.[ref.file]?.sha256];
+  return known?.overrides?.[ref.key] ?? known?.default;
+}
+
+export function checkedTrack(raw, label, retrievedUtc) {
   if (!['f32','f64'].includes(raw?.dtype) || !['earth','moon'].includes(raw.center) || !raw.segments?.length)
     throw new Error('Invalid trajectory header: ' + label);
-  const track = decodeTrack(raw);
+  const track = decodeTrack(raw,retrievedUtc);
   let previous = -Infinity;
   for (const seg of track.segments) {
     if (!Number.isInteger(seg.n) || seg.n < 2 || !(seg.step_s > 0) || !Number.isFinite(seg.t0_ms + seg.t1_ms)
@@ -18,21 +27,42 @@ export function checkedTrack(raw, label) {
   return track;
 }
 
-// Keep earlier samples wherever a new solution supplies no coverage. A clipped interval
-// still interpolates on its original sample grid (the cuts need not fall on sample times).
+const missionPriority = { final: 3, reconstructed: 3, operational: 2, prediction: 1 };
+function preferred(incoming, current) {
+  const rank = (missionPriority[incoming.product?.kind] || 0) - (missionPriority[current.product?.kind] || 0);
+  if (rank) return rank > 0;
+  const versionTime = p => Date.parse(p?.publishedUtc || p?.fileModifiedUtc || p?.retrievedUtc);
+  const number = value => Number.isFinite(value) ? value : -Infinity;
+  const left=number(versionTime(incoming.product)), right=number(versionTime(current.product));
+  if (left!==right) return left>right;
+  return number(Date.parse(incoming.product?.retrievedUtc)) >= number(Date.parse(current.product?.retrievedUtc));
+}
+
+// A clipped interval still interpolates on its original sample grid.
+function without(segment, winner) {
+  const {t0_ms:start,t1_ms:end} = winner;
+  if (segment.t1_ms < start || segment.t0_ms > end ||
+      (segment.t1_ms === start && (segment.openEnd || winner.openStart)) ||
+      (segment.t0_ms === end && (segment.openStart || winner.openEnd))) return [segment];
+  const pieces = [];
+  if (segment.t0_ms < start) pieces.push({...segment,t1_ms:start,openEnd:!winner.openStart});
+  if (segment.t1_ms > end) pieces.push({...segment,t0_ms:end,openStart:!winner.openEnd,gridStart:segment.gridStart ?? segment.t0_ms});
+  return pieces;
+}
+
 export function mergeTracks(previous, incoming) {
   if (!previous) return incoming;
   let retained = previous.segments.map(s => ({...s, center:s.center ?? previous.center}));
-  for (const {t0_ms:start, t1_ms:end} of incoming.segments) {
-    const pieces = [];
-    for (const seg of retained) {
-      if (seg.t1_ms < start || seg.t0_ms > end) { pieces.push(seg); continue; }
-      if (seg.t0_ms < start) pieces.push({...seg, t1_ms:start});
-      if (seg.t1_ms > end) pieces.push({...seg, t0_ms:end, openStart:true, gridStart:seg.gridStart ?? seg.t0_ms});
+  let added = [];
+  for (const segment of incoming.segments) {
+    let candidates = [{...segment,center:segment.center ?? incoming.center}];
+    for (const old of retained) {
+      if (!preferred(segment,old)) candidates = candidates.flatMap(piece => without(piece,old));
     }
-    retained = pieces;
+    for (const candidate of candidates) retained = retained.flatMap(old => without(old,candidate));
+    added = added.concat(candidates);
   }
-  const segments = retained.concat(incoming.segments).sort((a,b) => a.t0_ms - b.t0_ms);
+  const segments = retained.concat(added).sort((a,b) => a.t0_ms - b.t0_ms);
   return {...incoming, segments, t0_ms:segments[0].t0_ms, t1_ms:segments.at(-1).t1_ms};
 }
 
@@ -90,9 +120,10 @@ export async function readPackage(input) {
     const member = contents.get(ref.file);
     if (!member || !Object.hasOwn(member, ref.key)) throw new Error('Missing orbit for ' + row.id);
     const value = member[ref.key];
-    if (ref.kind === 'samples') return { track: checkedTrack(value, row.id) };
+    if (ref.kind === 'samples') return { track: checkedTrack(value,row.id,ref.retrievedUtc || (ref===row.orbit ? row.retrieved : null)) };
     if (ref.kind !== 'tle' || !Array.isArray(value) || value.length !== 2) throw new Error('Invalid orbit type for ' + row.id);
     const sat = readTle(value[0], value[1], row.name);
+    sat.origin=elementOrigin(ref,manifest);
     if (sat.satrec.error || String(row.norad) !== sat.catalogId) throw new Error('Invalid TLE identity: ' + row.id);
     return { sat };
   }

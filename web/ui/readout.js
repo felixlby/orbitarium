@@ -4,6 +4,7 @@ import { equatorial, osculating, GM_EARTH, GM_MOON, RE_KM, RM_KM } from '../stat
 import { QUALITY } from '../model.js';
 import { fmt, angularText, radiiText, utc, hm, dayText, durationParts, durationText, escapeHtml, rangeText, badgeOf, glyphClass, groupName, SOURCE_LABEL, REGIME_SHORT, DIRECTORY_SOURCES } from './format.js';
 import { STATION_COLORS } from './theme.js';
+import { productFields,productTimeText } from '../data/mission-product.js';
 
 const DAY_MS = 86400000, C_KMS = 299792.458, ARCSEC = 648000 / Math.PI, POINTING_KEY = 'cle.pointing';
 const EPOCH_AT = /@(\d{4}-\d\d-\d\d[T\d:.]*Z?)/;                                      // "gp:3954@2026-08-05T15:12:15Z"
@@ -195,6 +196,7 @@ export function noteLines(s) {
 function dataCard(T, w) {
   const c = T.cat, links = (c.links || []).filter(l => /^https?:\/\//.test(l.url || '')), lines = noteLines(c.notes);
   return `<section class="card data"><h4>Data<span id="ro-kind"></span></h4><dl class="kv">${txt('Source', 'ro-src')}${txt('Quality', 'ro-q')}`
+    + ['Product',...productFields.map(([label])=>label)].map((label,i)=>txt(label,'ro-product-'+i)).join('')
     + '<div><dt>Data age</dt><dd id="ro-age">—</dd><dd class="u"></dd><dd class="sub"></dd></div>' + `${kv('σ position', 'ro-sigma', 'km')}</dl>${coverage(T, w)}`
     + (lines.length ? `<p class="note notes" title="${escapeHtml(c.notes)}">${lines.map(l => `<span>${escapeHtml(l)}</span>`).join('')}</p>` : '')
     + (links.length ? `<p class="note">${links.map(l => `<a href="${escapeHtml(l.url)}" target="_blank" rel="noopener">${escapeHtml(l.label || 'link')} ↗</a>`).join(' · ')}</p>` : '') + '</section>';
@@ -322,6 +324,13 @@ export function updateTarget(T, w, t) {
   set('ro-src', seg ? n.src : srcs.slice(0, 3).join(', ') + (srcs.length > 3 ? ` +${srcs.length - 3} more` : '') || '—');
   set('ro-kind', badge ? `${badge} · ${SOURCE_LABEL[badge] || 'other'}` : '');
   html($('ro-q'), seg ? qualityHtml(T, seg, w) : '—');
+  const product = seg?.product;
+  [product?.id,...productFields.map(([,key])=>productTimeText(product?.[key]))].forEach((value,i)=>{
+    const field=$('ro-product-'+i);
+    if (!field) return;
+    field.parentElement.hidden=!product;
+    if (product) set(field.id,value);
+  });
   const ageEl = $('ro-age');
   if (ageEl) {
     const [value, unit] = age ? durationParts(age.ms) : ['—', ''];

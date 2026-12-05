@@ -21,13 +21,23 @@ export async function browserBundle(entry,options = {}) {
   return result.outputFiles[0].text;
 }
 
-export async function hostedBundle(folder,worker,licenses) {
+export async function progressiveBundle(folder,worker,licenses,hosted) {
   const outdir=path.join(folder,'assets');
-  await mkdir(outdir,{recursive:true});
+  async function asset(name,ext,bytes) {
+    const hash=createHash('sha256').update(bytes).digest('hex').slice(0,16);
+    const file=name+'-'+hash+'.'+ext;
+    await writeFile(path.join(outdir,file),bytes);
+    return 'assets/'+file;
+  }
+  if (hosted) await mkdir(outdir,{recursive:true});
   const directory=path.join(root,'web/assets');
   const full=await readFile(path.join(directory,'de440s-context.json'));
-  const filename='de440s-'+createHash('sha256').update(full).digest('hex').slice(0,16)+'.json';
-  await writeFile(path.join(outdir,filename),full);
+  const ephemeris=hosted && await asset('de440s','json',full);
+  const detailNames=['earth-day-8192','earth-night-8192'];
+  const details=new Map();
+  if (hosted) for (const name of detailNames) {
+    details.set(name,await asset(name,'jpg',await readFile(path.join(directory,name+'.jpg'))));
+  }
   const {stars}=JSON.parse(await readFile(path.join(directory,'hipparcos-v8.json')));
   const previewStars={units:stars.units};
   const magnitudes=Buffer.from(stars.mag,'base64'), visible=[];
@@ -44,9 +54,9 @@ export async function hostedBundle(folder,worker,licenses) {
   }
   const assets={name:'map-startup-assets',setup(builder) {
     builder.onLoad({filter:/hipparcos-v8\.json$/},()=>({contents:JSON.stringify({stars:previewStars}),loader:'json'}));
-    builder.onLoad({filter:/de440s-context\.json$/},()=>({contents:JSON.stringify(startupEphemeris(JSON.parse(full))),loader:'json'}));
+    if (hosted) builder.onLoad({filter:/de440s-context\.json$/},()=>({contents:JSON.stringify(startupEphemeris(JSON.parse(full))),loader:'json'}));
     builder.onResolve({filter:/\/assets\/.+\.jpg$/},args=>({
-      path:'#map-image-'+path.parse(args.path).name,namespace:'texture-url'
+      path:details.get(path.parse(args.path).name) || '#map-image-'+path.parse(args.path).name,namespace:'texture-url'
     }));
     builder.onLoad({filter:/.*/,namespace:'texture-url'},args=>({contents:'export default '+JSON.stringify(args.path)}));
   }};
@@ -54,13 +64,15 @@ export async function hostedBundle(folder,worker,licenses) {
     target:'es2020',minify:true,legalComments:'inline',
     plugins:[assets,localThree],banner:{js:'/*! '+licenses.join('\n')+' */'},
     define:{ORBIT_WORKER_SOURCE:JSON.stringify(worker),ORBIT_PREVIEWS:JSON.stringify(previews),
-      ORBIT_FULL_STARS:JSON.stringify('#map-stars'),ORBIT_FULL_EPHEMERIS:JSON.stringify('assets/'+filename)}});
+      ORBIT_FULL_STARS:JSON.stringify('#map-stars'),...(hosted && {ORBIT_FULL_EPHEMERIS:JSON.stringify(ephemeris)})}});
   // Start the viewer as soon as its bytes arrive. Each following element becomes
   // available atomically as the HTML parser reaches the end of its start tag.
-  const html=['<script>'+result.outputFiles[0].text.replaceAll(/<\/script/gi,'<\\/script')+'</script>'];
+  const code=result.outputFiles[0].text;
+  const html=[hosted ? '<script async src="'+await asset('viewer','js',code)+'"></script>' :
+    '<script>'+code.replaceAll(/<\/script/gi,'<\\/script')+'</script>'];
   const payload=(id,value)=>html.push('<div hidden id="'+id+'" data-map-payload="'+value+'"></div>');
   payload('map-stars',JSON.stringify(stars).replaceAll('&','&amp;').replaceAll('"','&quot;'));
-  for (const name of ['earth_4096','milkyway-2020-4k','earth-night-4096','moon_4096','earth-day-8192','earth-night-8192']) {
+  for (const name of ['earth_4096','milkyway-2020-4k','earth-night-4096','moon_4096',...(hosted ? [] : detailNames)]) {
     const jpeg=await readFile(path.join(directory,name+'.jpg'));
     payload('map-image-'+name,'data:image/jpeg;base64,'+jpeg.toString('base64'));
   }

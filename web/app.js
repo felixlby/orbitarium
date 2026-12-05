@@ -22,7 +22,8 @@ import * as listUI from './ui/list.js';
 import * as readout from './ui/readout.js';
 import * as neocpUI from './ui/neocp.js';
 import { isDesktop, migrateBrowserImports, writeRecords, getArcs, getStatus } from './data/import-store.js';
-import { setupOnline } from './ui/online.js';
+import { inspectorTrack, restoreMissionTracks, setupOnline } from './ui/online.js';
+import { mergeTracks } from './data/package.js';
 import { finishStartup, startupFailed } from './ui/startup.js';
 import * as timelineUI from './ui/timeline.js';
 import { readState, writeState } from './ui/url.js';
@@ -156,7 +157,9 @@ function acceptOnlineTrack(doc, previous, provider, restoring = false) {
     sources: ['*' + src], primary_ephem: src, centre: track.center, draw: true, drawn: true,
     staleness: null, caveat: '', not_drawn_reason: '', data: { start_utc: iso(track.t0_ms), end_utc: iso(track.t1_ms),
       retrieved_utc: doc.retrieved, src: [src], quality: [track.segments[0].quality] } }, provider);
-  Object.assign(T, { track, visible: true, userSet: true, events: [], validation: null, payloadCaveat: '', buildNote: '',
+  const visibleTrack = previous?.track?.segments.some(seg=>seg.product)
+    ? inspectorTrack(W,mergeTracks(previous.track,track),previous.track.center) : track;
+  Object.assign(T, { track:visibleTrack, visible: true, userSet: true, events: [], validation: null, payloadCaveat: '', buildNote: '',
     qualityNote: label + (ssc ? ' · ' + doc.name + ' · GEI J2000 positions, velocity estimated from adjacent samples' : '')
       + ' · retrieved ' + utc(Date.parse(doc.retrieved)).slice(0, 19) + ' UTC' });
   if (!restoring && !segmentAt(track, clock.t)) {
@@ -348,9 +351,13 @@ function ensureMarkers() {
   const need = W.targets.length + 2;
   if (markers && markers.capacity >= need) return;
   if (markers) { markers.points.removeFromParent(); markers.points.geometry.dispose(); markers.material.dispose(); }
+  if (rings) { rings.points.removeFromParent(); rings.points.geometry.dispose(); rings.material.dispose(); }
   markers = new PointLayer(need + 16); scene.add(markers.points);
+  rings = new PointLayer(need + 16, { depthTest: false, renderOrder: 6 }); scene.add(rings.points);
   trails.ensureTexture(); paramsDirty = true;
 }
+
+const hasVisibleTrajectory = T => layers.trails && T.scene && isVisible(T);
 
 const sv = (p, out) => out.set((p[0] - focusKm[0]) / RE_KM, (p[2] - focusKm[2]) / RE_KM, -(p[1] - focusKm[1]) / RE_KM);
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), MOON_C = new THREE.Color(token('--moon')), RING_C = new THREE.Color(token('--ink')), EARTH_C = RING_C;
@@ -394,7 +401,13 @@ function updateScene() {
   lagVis = lagrangeVisibility(state.frame, state.moonDistPx, W.byId.get(state.focus) || state.focus);        // V5
   rings.set(0, S?.scene ? S.scene.toArray() : [0, 0, 0], RING_C, 21, SHAPE.ring, true, S?.scene ? .9 : 0);         // clear of the 12 / 10 px glyph corners (V4)
   rings.set(1, H?.scene && H !== S ? H.scene.toArray() : [0, 0, 0], RING_C, 18, SHAPE.ring, true, H?.scene && H !== S ? .5 : 0);
-  rings.commit(2, pr);
+  let ringCount=2;
+  const occluders=[{position:bodies.earth.position,radius:RADIUS.earth},{position:bodies.moon.position,radius:RADIUS.moon}];
+  for (const T of W.targets) {
+    if (T!==S && T!==H && hasVisibleTrajectory(T) && !occluded(T.scene,occluders))
+      rings.set(ringCount++,T.scene.toArray(),T.color,17,SHAPE.ring,true,.75);
+  }
+  rings.commit(ringCount, pr);
   lagrange.update(focusKm, layers.lagrange, pr, lagVis);
   scaleRings.update(bodies, W, layers.rings, earthPx);
   const F = W.byId.get(state.focus);
@@ -451,9 +464,11 @@ function positionLabels() {
     if (!s || occluded(T.scene, occluders)) continue;
     T.screen = s;
     const sel = state.selected === T.id, focus = state.focus === T.id, hov = state.hovered === T.id, req = T.source === 'request';
-    if (!layers.labels && !sel && !focus) continue;
+    const trajectory = Boolean(hasVisibleTrajectory(T));
+    if (!layers.labels && !sel && !focus && !trajectory) continue;
     // requested NEOCP objects carry their range: "P22rAEs 1.21 LD"
-    cands.push({ key: T.id, text: req ? `${T.label} ${rangeText(Math.hypot(T.state[0], T.state[1], T.state[2]))}` : T.label, x: s.x, y: s.y, cls: sel ? 'sel' : T.tier > 1 ? 'dim' : '', always: sel || focus,
+    cands.push({ key: T.id, text: req ? `${T.label} ${rangeText(Math.hypot(T.state[0], T.state[1], T.state[2]))}` : T.label, x: s.x, y: s.y, cls: sel ? 'sel' : T.tier > 1 ? 'dim' : '',
+      always: sel || focus || trajectory, required: trajectory, free: trajectory,
       priority: (focus ? 1000 : sel ? 900 : hov ? 800 : 0) + (T.tier === 1 ? 300 : 150) + (T.shape === 0 ? 30 : 0) + (req ? 20 : 0) - s.z });
   }
   // On-screen markers, Lagrange glyphs (SE-L1 ±12 px) and bodies: the edge-placed Sun and the chevrons keep clear of them
@@ -1017,7 +1032,6 @@ function setupScene() {
   bodies = new Bodies(W, scene, renderer, { earth: $('earth-texture'), moon: $('moon-texture'), night: $('night-texture') }, lineMaterials);
   trails = new Trails(W, scene); trails.ensureTexture(); trails.rebuild(state.frame);
   ensureMarkers();
-  rings = new PointLayer(2, { depthTest: false, renderOrder: 6 }); scene.add(rings.points);
   lagrange = new LagrangeLayer(W, scene);
   scaleRings = new ScaleRings(scene, lineMaterials);
   tracklets = new TrackletLayer(W, scene); tracklets.rebuild(state.frame, trackletEntries());
@@ -1169,6 +1183,7 @@ async function main() {
   const savedArcs = isDesktop() ? await getArcs('published') : [];
   startLookup(savedArcs);
   await setupOnline(W, acceptOnlineTrack, savedArcs);
+  if (restoreMissionTracks(W,savedArcs)) rebuildLayers();
   list.render();
   if (url.sel && !pendingSel) select(url.sel);
   legendUI(); layersUI(); viewUI(); frameUI(); ticks(); ui(true);
