@@ -562,6 +562,7 @@ try {
   assert.match(await page.locator('[data-sky-time]').textContent(),/UTC · .*Sun/);
   const flatLink=page.getByRole('navigation',{name:'Map pages'}).getByRole('link',{name:'2D Map'});
   await flatLink.click();
+  await page.locator('#ground-map-page').waitFor({state:'visible'});
   assert.equal(await flatLink.getAttribute('aria-current'),'page');
   assert.equal(await page.locator('#orbitarium > main').count(),2);
   await page.waitForFunction(()=>document.querySelector('[data-map-status]').textContent.includes(' → '));
@@ -582,8 +583,11 @@ try {
   const fullscreen=page.locator('.orbit-nav [data-map-fullscreen]');
   await fullscreen.click();
   await page.waitForFunction(()=>document.fullscreenElement?.id==='orbitarium');
-  await flatLink.click();assert.equal(await fullscreen.getAttribute('aria-label'),'Exit fullscreen');
+  await flatLink.click();
+  await page.locator('#ground-map-page').waitFor({state:'visible'});
+  assert.equal(await fullscreen.getAttribute('aria-label'),'Exit fullscreen');
   await page.getByRole('link',{name:'3D Globe'}).click();
+  await page.locator('#ground-map-page').waitFor({state:'hidden'});
   assert.equal(await page.evaluate(()=>document.fullscreenElement?.id),'orbitarium');
   await fullscreen.click();
   await page.waitForFunction(()=>!document.fullscreenElement && document.querySelector('[data-map-fullscreen]').getAttribute('aria-pressed')==='false');
