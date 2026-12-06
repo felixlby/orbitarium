@@ -10,6 +10,23 @@ const {visiblePass,skyProjection,observerSkyFrame,equatorialGrid}=await import('
 const at=t=>({azimuth:((t/1000)%360+360)%360,elevation:35*(1-((t-90000)/60000)**2)});
 const almost=(a,b)=>assert.ok(Math.abs(a-b)<110,`expected ${a} near ${b}`);
 
+test('all-sky daylight suppresses the brightest star and twilight reveals bright stars before faint stars',async()=>{
+  const skyBundle=await build({entryPoints:[root+'/web/map/pass-sky.js'],bundle:true,format:'esm',write:false,
+    alias:{three:root+'/web/vendor/three/three.module.min.js'}});
+  const {chartField}=await import('data:text/javascript;base64,'+Buffer.from(skyBundle.outputFiles[0].contents).toString('base64'));
+  const world={earthQuaternion:(t,q)=>q.identity(),sunTrack:{segments:[{t0_ms:0,t1_ms:180,sample:(t,out)=>{
+    const h=(90-t)*Math.PI/180;
+    out[0]=6378+1.5e8*Math.sin(h);out[1]=1.5e8*Math.cos(h);
+  }}]}};
+  const site={position:[6378,0,0],east:[0,1,0],north:[0,0,1],up:[1,0,0]};
+  const stars=[-1.44,2,5.45].map(mag=>({mag,direction:{x:1,y:0,z:0},color:'#fff'}));
+  const field=t=>chartField(world,site,t,stars);
+  assert.equal(field(32).sky.phase,'Daylight');assert.equal(field(32).visible.length,0);
+  assert.deepEqual(field(96).visible.map(s=>s.mag),[-1.44]);
+  assert.equal(field(120).sky.phase,'Night');assert.equal(field(120).visible.length,3);
+  assert.equal(field(300).sky,null);
+});
+
 test('next and in-progress passes cover the entire positive elevation arc', async()=>{
   for (const now of [0,95000]) {
     const r=await visiblePass(at,[[0,200000]],now,180000);

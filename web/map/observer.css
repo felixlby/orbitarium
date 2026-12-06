@@ -57,3 +57,23 @@
 @container (max-width:250px) {
   #orbitarium [data-night-form] label { grid-template-columns:minmax(0,1fr); gap:3px; }
 }
+#orbitarium .orbit-view-switch { display:flex; flex:none; align-items:center; padding:2px; gap:2px; border:1px solid var(--line); background:#111922; border-radius:7px; }
+#orbitarium .orbit-view-switch button { padding:4px 8px; border-radius:4px; font:600 11px var(--label-font); white-space:nowrap; color:var(--dim); }
+#orbitarium .orbit-view-switch button[aria-pressed="true"] { background:#314658; color:white; }
+#orbitarium[data-map-mode="flat"] { background:#0b121a; }
+#orbitarium[data-map-mode="flat"] :is(.orbit-inspector,.orbit-quick-menu) { display:none; }
+#orbitarium #ground-map-page { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:safe center; gap:9px; padding:15px max(14px,3vw) 14px calc(var(--rail) + 22px); overflow:auto; pointer-events:auto; }
+#ground-map-page header, #ground-map-page canvas, #ground-map-page .ground-map-key,#ground-map-page [data-map-status] { width:min(100%,calc((100dvh - 300px) * 2)); min-width:min(320px,100%); flex:none; }
+#ground-map-page header { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:5px; }
+#orbitarium #ground-map-title { font:600 clamp(15px,2vw,24px) var(--label-font); }
+#ground-map-page canvas { display:block; height:auto; outline:1px solid #344756; }
+#ground-map-page .ground-map-key { display:flex; align-items:center; flex-wrap:wrap; gap:6px 18px; }
+#ground-map-page .ground-map-key label { display:inline-flex; align-items:center; gap:5px; }
+#orbitarium #ground-map-page [data-flat-layer="track"] { accent-color:#46e7ff; }
+#orbitarium #ground-map-page [data-flat-layer="footprint"] { accent-color:#ffce60; }
+#orbitarium #ground-map-page [data-flat-layer="coverage"] { accent-color:#49dcaa; }
+#orbitarium :is([data-sky-time],[data-map-epoch],[data-map-status]) { color:var(--dim); font:12px/1.45 var(--label-font); font-variant-numeric:tabular-nums; }
+@media (max-width:620px) {
+  #orbitarium .orbit-view-switch button { padding:4px; }
+  #orbitarium[data-map-mode="flat"] #ground-map-page { padding-inline:8px; justify-content:flex-start; padding-top:min(34vh,235px); }
+}

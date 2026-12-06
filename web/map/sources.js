@@ -31,6 +31,7 @@ const referenceGroups = {
     ['NOAA SWPC · real-time solar wind ephemerides','https://services.swpc.noaa.gov/json/rtsw/rtsw_ephemerides_1h.json'],
   ],
   'Earth, Moon & sky':[
+    ['US Naval Observatory · twilight definitions for the clear-sky display','https://aa.usno.navy.mil/faq/RST_defs'],
     ['NASA Blue Marble Next Generation · MODIS daytime Earth, September 2004','https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/'],
     ['NASA Black Marble · Suomi NPP VIIRS night lights, 2016','https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/'],
     ['LROC WAC · global lunar mosaic','https://data.lroc.im-ldi.com/lroc/view_rdr/WAC_GLOBAL/'],

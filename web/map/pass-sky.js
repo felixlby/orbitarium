@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { decode } from '../loader.js';
 import { skyDirection, unpackStars } from '../sky.js';
 import { starColor } from './catalog-stars.js';
+import { siteSunAngles } from './ground-observer.js';
 
 const degrees=180/Math.PI;
 
@@ -67,14 +68,41 @@ export function equatorialGrid(frame) {
   return lines;
 }
 
+// Clear-sky display approximation. Interpolate the zenith, horizon, sunward
+// horizon and naked-eye limiting magnitude through the twilight bands.
+const skyStops=[
+  [-18,[8,16,29],[20,30,46],[22,33,50],5.9],
+  [-12,[13,25,51],[31,45,73],[67,64,88],4.6],
+  [-6,[27,61,110],[79,100,141],[197,133,115],1.6],
+  [0,[44,105,167],[137,174,198],[251,185,121],-2.1],
+  [15,[39,115,193],[137,190,224],[204,219,222],-3],
+  [90,[27,103,184],[145,198,232],[174,210,234],-3],
+];
+export function clearSky(sun) {
+  if (!sun) return null;
+  const h=sun.elevation;
+  const i=skyStops.findIndex(stop=>stop[0]>=h);
+  const upper=i<0?skyStops.length-1:i, b=skyStops[upper], a=skyStops[Math.max(0,upper-1)];
+  const f=a===b?0:(h-a[0])/(b[0]-a[0]);
+  const mix=(x,y)=>x+(y-x)*f;
+  const color=k=>a[k].map((v,j)=>Math.round(mix(v,b[k][j]))).join(',');
+  return {zenith:color(1),horizon:color(2),sunward:color(3),limit:mix(a[4],b[4]),sun,
+    phase:h>=0?'Daylight':h>=-6?'Civil twilight':h>=-12?'Nautical twilight':h>=-18?'Astronomical twilight':'Night'};
+}
+
 export function chartField(world,site,time,stars) {
   const frame=observerSkyFrame(world,site,time);
+  const sky=clearSky(siteSunAngles(world,site)(time));
   const visible=[];
   for (const star of stars) {
+    if (sky && star.mag>=sky.limit) continue;
     const p=frame.project(star.direction);
-    if (p.altitude>0) visible.push({xy:p.xy,mag:star.mag,color:star.color});
+    if (p.altitude<=0) continue;
+    const extinction=.17*(1/(Math.sin(p.altitude/degrees)+.50572*(p.altitude+6.07995)**-1.6364)-1);
+    const alpha=sky?Math.min(1,Math.max(0,(sky.limit-star.mag-extinction)/.7)):1;
+    if (alpha>0) visible.push({xy:p.xy,mag:star.mag,color:star.color,alpha});
   }
-  return {frame,visible,time};
+  return {frame,visible,time,sky};
 }
 
 export function drawChartField(ctx,field,settings,x0,y0,radius) {
@@ -88,8 +116,19 @@ export function drawChartField(ctx,field,settings,x0,y0,radius) {
   }
   ctx.save();
   arc(x0,y0,radius);ctx.clip();
-  for (const {xy,mag,color} of field?.visible || []) {
+  const sky=field?.sky;
+  if (sky) {
+    const base=ctx.createRadialGradient(x0,y0,0,x0,y0,radius);
+    base.addColorStop(0,'rgb('+sky.zenith+')');base.addColorStop(1,'rgb('+sky.horizon+')');
+    ctx.fillStyle=base;ctx.fillRect(x0-radius,y0-radius,2*radius,2*radius);
+    const [x,y]=pos(skyProjection(sky.sun.azimuth,Math.max(0,sky.sun.elevation)));
+    const glow=ctx.createRadialGradient(x,y,0,x,y,radius*1.25);
+    glow.addColorStop(0,'rgba('+sky.sunward+',.87)');glow.addColorStop(1,'rgba('+sky.sunward+',0)');
+    ctx.fillStyle=glow;ctx.fillRect(x0-radius,y0-radius,2*radius,2*radius);
+  }
+  for (const {xy,mag,color,alpha} of field?.visible || []) {
     const [x,y]=pos(xy);
+    ctx.globalAlpha=alpha;
     // Keep the bright asterisms legible in a narrow side panel without enlarging faint stars.
     const core=.42+2.6/(1+Math.exp(1.15*(mag-2.15)));
     if (mag<=3.2) {
@@ -97,7 +136,7 @@ export function drawChartField(ctx,field,settings,x0,y0,radius) {
       halo.addColorStop(0,color+(mag<1.7?'91':'64'));halo.addColorStop(1,color+'00');
       ctx.fillStyle=halo;arc(x,y,core*2.8);ctx.fill();
     }
-    ctx.globalAlpha=Math.min(1,.29+.83*Math.exp(-.62*Math.max(0,mag-2.8)));
+    ctx.globalAlpha=alpha*Math.min(1,.29+.83*Math.exp(-.62*Math.max(0,mag-2.8)));
     ctx.fillStyle=color;arc(x,y,core);ctx.fill();
     if (mag<2.5) {ctx.fillStyle='#fff9eb';arc(x,y,core*.39);ctx.fill();}
   }

@@ -34,6 +34,10 @@
           <button type="button" data-frame="SE" aria-pressed="false">Sun–Earth rotating</button>
         </div>
       </details>
+      <div class="orbit-view-switch" role="group" aria-label="Map view">
+        <button type="button" data-map-mode="globe" aria-pressed="true">3D Globe</button>
+        <button type="button" data-map-mode="flat" aria-pressed="false" aria-controls="ground-map-page">2D Map</button>
+      </div>
     </div>
   </header>
 
@@ -211,8 +215,13 @@
         <h3 data-target-name></h3>
         <div class="orbit-inspector-actions">
         <button type="button" class="orbit-link" data-focus-target>Follow</button>
-          <button type="button" class="orbit-link orbit-color-reset" data-reset-target-color hidden>Use group color</button>
         </div>
+        <fieldset class="pass-grid-controls target-appearance"><legend>Satellite display</legend>
+          <label><input type="checkbox" data-inspector-visible> Show satellite</label>
+          <label><input type="checkbox" data-inspector-orbit> Pin orbit &amp; label</label>
+          <label>Color <select data-inspector-color aria-label="Satellite color"></select></label>
+          <button type="button" class="orbit-link orbit-color-reset" data-reset-target-color hidden>Use group color</button>
+        </fieldset>
         <section class="ground-observation" aria-labelledby="ground-site-heading">
           <h4 id="ground-site-heading">Local sky</h4>
           <p data-observing-site></p>
@@ -257,6 +266,17 @@
 
       </div>
     </aside>
+    <section id="ground-map-page" hidden aria-labelledby="ground-map-title">
+      <header><h2 id="ground-map-title">Ground track</h2><p data-map-epoch></p></header>
+      <canvas width="1440" height="720" role="img" aria-label="Longitude–latitude map of the satellite ground track, footprint and observer"></canvas>
+      <div class="ground-map-key" role="group" aria-label="Ground map layers">
+        <label><input type="checkbox" checked data-flat-layer="track"> Ground track</label>
+        <label><input type="checkbox" checked data-flat-layer="footprint"> Current footprint</label>
+        <label><input type="checkbox" checked data-flat-layer="coverage"> Visibility over time</label>
+        <span data-map-site hidden>◇ Observer</span>
+      </div>
+      <p data-map-status></p>
+    </section>
   </div>
 
   <section id="orbit-color-palette" class="orbit-color-palette" role="dialog" aria-labelledby="orbit-color-title" hidden>

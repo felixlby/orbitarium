@@ -227,6 +227,7 @@ export class OrbitMap {
     this.projectAgain = this.redraw = true;
   }
   setTargetAppearance(targets, recolor = true) {
+    if (this.flatMapActive) this.onFlatAppearance?.();
     if (recolor) this.markers.updateColors(targets);
     for (const target of targets) this.clearLine(target);
     if (this.pinned.targets.length && targets.some(target=>target.orbitEnabled)) this.pinned.reset();
@@ -459,6 +460,7 @@ export class OrbitMap {
     }
     if (newMarkers && world.frame !== 'eci') this.markers.rotate(world.S);
     if (moved || newMarkers) this.onTime?.(time,hadMarkers !== (this.markerTime != null));
+    if (this.flatMapActive && !this.onFirstFrame) return;
     this.updateNavigation(stamp,newMarkers);
     this.controls.update();
     if (!moved && !newMarkers && !this.redraw) return;

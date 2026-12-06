@@ -555,6 +555,19 @@ try {
   assert.match(await page.locator('[data-mag]').textContent(),/Estimated V · .*\d/);
   await page.locator('[data-use-geometry]').click();
   assert.ok(Number(await page.locator('[data-range]').inputValue())>0);
+  await page.locator('[data-inspector-color]').selectOption({label:'Ice'});
+  assert.equal(await page.locator('[data-target-color-mode]').textContent(),'Custom color');
+  await page.locator('[data-inspector-orbit]').check();
+  assert.equal(await page.locator('[data-target-trail="probe-request"]').getAttribute('aria-pressed'),'true');
+  assert.match(await page.locator('[data-sky-time]').textContent(),/UTC · .*Sun/);
+  await page.locator('button[data-map-mode="flat"]').click();
+  await page.waitForFunction(()=>document.querySelector('[data-map-status]').textContent.includes(' → '));
+  assert.equal(await page.locator('#ground-map-title').textContent(),'probe-request');
+  assert.equal(await page.locator('#ground-map-page').isVisible(),true);
+  await page.locator('[data-flat-layer="coverage"]').uncheck();
+  await page.goBack();
+  await page.waitForFunction(()=>document.querySelector('#ground-map-page').hidden);
+  assert.equal(await page.locator('[data-inspector-color]').inputValue(),'#88b6d2');
 
   assert.deepEqual(await page.evaluate(()=>indexedDB.databases()),[],'static edition never creates an orbit database');
   assert.ok(requests.filter(u=>/^https?:/.test(u)).every(u=>new URL(u).origin==='http://127.0.0.1:'+server.address().port &&

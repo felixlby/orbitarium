@@ -50,6 +50,9 @@ export function bindDirectory(root, getView, revealInspector) {
     return new Map((Array.isArray(saved[key]) ? saved[key] : []).filter(p=>Array.isArray(p) && typeof p[0]==='string' && valid(p[1])));
   }
   const paletteColor = color=>Object.values(SWATCHES).includes(color);
+  const inspectorColor=find('[data-inspector-color]'),inspectorOrbit=find('[data-inspector-orbit]'),inspectorVisible=find('[data-inspector-visible]');
+  inspectorColor.add(new Option('Group / catalog',''));
+  for (const [name,color] of Object.entries(SWATCHES)) inspectorColor.add(new Option(name,color));
   const boolean = value=>typeof value==='boolean';
   const groupColors=pairs('groupColors',paletteColor), overrides=pairs('colors',paletteColor);
   const orbitGroups=pairs('orbitGroups',boolean), orbitTargets=pairs('orbitTargets',boolean);
@@ -136,6 +139,9 @@ export function bindDirectory(root, getView, revealInspector) {
     if (!selected || collapsed) return;
     const {target} = selected;
     const custom = overrides.has(target.id);
+    inspectorColor.value=overrides.get(target.id) || '';
+    inspectorVisible.checked=!target.hidden;
+    inspectorOrbit.checked=target.orbitEnabled===true;
     find('[data-target-color]').style.backgroundColor = target.color;
     find('[data-target-color-mode]').textContent = custom ? 'Custom color' : groupColor(selected[mode.value]) ? 'Group color' : 'Catalog color';
     find('[data-target-visibility]').textContent = target.hidden ? 'Hidden' : 'Shown';
@@ -266,7 +272,7 @@ export function bindDirectory(root, getView, revealInspector) {
         for (const row of groups[mode.value].get(group.name)) orbitTargets.delete(row.target.id);
       }
       const label=button.getAttribute('aria-label');
-      updateTrails(); remember(); render();
+      updateTrails(); remember(); render(); updateInspector();
       list.querySelector(`button[aria-label="${CSS.escape(label)}"]`)?.focus({preventScroll:true});
     }
     else if (button.classList.contains('orbit-color-chip')) openPalette(button);
@@ -278,16 +284,8 @@ export function bindDirectory(root, getView, revealInspector) {
       (list.querySelector(`[data-${fold ? 'fold' : 'more'}="${fold || more}"]`) ||
         list.querySelector(`[data-fold="${more}"]`))?.focus({preventScroll:true});
     } else if (visibility) {
-      const view = getView(), {target} = rows.get(visibility);
-      target.hidden = !target.hidden;
-      if (target.hidden) {
-        hidden.add(target.id);
-        if (view.following === target.id) view.following = null;
-      } else hidden.delete(target.id);
-      view.setTargetAppearance([target],false);
-      if (target.orbitEnabled) updateTrails();
-      remember();
-      render(); updateInspector();
+      const {target}=rows.get(visibility);
+      setShown(target,target.hidden);
       list.querySelector(`[data-visibility="${CSS.escape(target.id)}"]`)?.focus({preventScroll:true});
     } else if (targetId) {
       revealInspector();
@@ -295,6 +293,30 @@ export function bindDirectory(root, getView, revealInspector) {
       showSelection(targetId);
       if (event.detail > 1) getView().focus(targetId);
     }
+  });
+  function setShown(target,shown) {
+    const view=getView();
+    target.hidden=!shown;
+    if (shown) hidden.delete(target.id);
+    else {
+      hidden.add(target.id);
+      if (view.following===target.id) view.following=null;
+    }
+    view.setTargetAppearance([target],false);
+    if (target.orbitEnabled) updateTrails();
+    remember();render();updateInspector();
+  }
+  inspectorVisible.addEventListener('change',()=>{if (selected) setShown(selected.target,inspectorVisible.checked);});
+  inspectorOrbit.addEventListener('change',()=>{
+    if (!selected) return;
+    orbitTargets.set(selected.target.id,inspectorOrbit.checked);
+    updateTrails();remember();render();updateInspector();
+  });
+  inspectorColor.addEventListener('change',()=>{
+    if (!selected) return;
+    if (inspectorColor.value) overrides.set(selected.target.id,inspectorColor.value);
+    else overrides.delete(selected.target.id);
+    recolor([selected]);remember();render();updateInspector();
   });
   search.addEventListener('input',() => { folds.clear(); limits.clear(); render(); });
   mode.addEventListener('change',() => {

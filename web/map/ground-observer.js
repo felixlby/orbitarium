@@ -34,15 +34,20 @@ export function lookAngles(site,x,y,z) {
   return {azimuth:(Math.atan2(e,n)/rad+360)%360,elevation:Math.atan2(u,Math.hypot(e,n))/rad,range:Math.hypot(x,y,z)};
 }
 
-export function siteSunAltitude(world,site) {
+export function siteSunAngles(world,site) {
   const sun=new Float64Array(6), solar=new THREE.Vector3();
   const q=new THREE.Quaternion(), q0=q.clone(), q1=q.clone();
   return time=>{
     if (!world.sunTrack || !sampleTrack(world.sunTrack,time,sun)) return null;
     world.earthQuaternion(time,q,q0,q1).invert();
     solar.set(sun[0],sun[2],-sun[1]).applyQuaternion(q);
-    return lookAngles(site,solar.x,-solar.z,solar.y).elevation;
+    return lookAngles(site,solar.x,-solar.z,solar.y);
   };
+}
+
+export function siteSunAltitude(world,site) {
+  const angles=siteSunAngles(world,site);
+  return time=>angles(time)?.elevation ?? null;
 }
 
 // Input states are geocentric ICRF. earthQuaternion maps Earth-fixed scene axes

@@ -54,7 +54,7 @@ export function bindSites(panel,onSite,onPick) {
   });
   name.addEventListener('input',()=>name.setCustomValidity(''));
   list.addEventListener('change',()=>{ if (sites.has(list.value)) {name.setCustomValidity('');apply(sites.get(list.value));} });
-  field('pick').addEventListener('click',()=>{onPick();status.textContent='Click a point on the globe.';});
+  field('pick').addEventListener('click',()=>{onPick();status.textContent='Click your location on the map.';});
   refreshList();
   // The original latitude/longitude preference used zero ellipsoid height.
   apply(preference('observerSite',configuration.observerSite));

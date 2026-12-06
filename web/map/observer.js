@@ -5,6 +5,7 @@ import { geodeticSite, groundObserver } from './ground-observer.js';
 import { bindTonight } from './tonight.js';
 import { bindSites } from './observer-sites.js';
 import { bindPassChart } from './pass-chart.js';
+import { bindFlatMap } from './flat-map.js';
 import { trailSpan } from './orbit-settings.js';
 import { surfaceOverlayBlending } from '../atmosphere/pass.js';
 
@@ -32,7 +33,7 @@ function createPin() {
   pin.scale.setScalar(.015);return pin;
 }
 
-export function bindObserver(root,getView,{openTonightPass}={}) {
+export function bindObserver(root,getView,{openTonightPass,enterFlatMap}={}) {
   const panel=root.querySelector('.orbit-inspector');
   const buttons=panel.querySelectorAll('[data-ground-layer]');
   for (const button of buttons) button.addEventListener('click',()=>{
@@ -45,6 +46,7 @@ export function bindObserver(root,getView,{openTonightPass}={}) {
   const chart=bindPassChart(el('pass-chart'),()=>({diameterM:diam.valueAsNumber,albedo:albedo.valueAsNumber}));
   const copy=el('use-geometry');
   let site,selected,catalog,observe,pin,latest,solarRange=AU_KM,lastSecond;
+  const updateFlatMap=bindFlatMap(root,getView,()=>site,()=>enterFlatMap?.());
   const tonight=bindTonight(root.querySelector('[data-tonight-panel]'),()=>{
     const view=getView();
     return {catalog:view?.catalog,site,selected:view?.selected,time:view?.lastTime ?? view?.timeAt()};
@@ -71,6 +73,7 @@ export function bindObserver(root,getView,{openTonightPass}={}) {
   }
   function update(force=false) {
     const view=getView();if (!view?.catalog) return;
+    updateFlatMap();
     const target=view.catalog.byId.get(view.selected), time=view.lastTime ?? view.timeAt(), second=Math.floor(time/1000);
     const changed=selected!==target || catalog!==view.catalog;
     if (changed) {

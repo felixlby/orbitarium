@@ -109,6 +109,9 @@ function render(canvas,model,field,settings,download=false) {
     const [x,y]=pos(skyProjection(p.azimuth,p.elevation));
     if (i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
   }
+  if (field?.sky && field.sky.sun.elevation>-6) {
+    ctx.strokeStyle='#193754';ctx.lineWidth=3.8;ctx.stroke();
+  }
   ctx.strokeStyle='#87d9ff';ctx.lineWidth=2.1;ctx.stroke();
   if (model.window) {
     ctx.beginPath();
@@ -143,7 +146,7 @@ function render(canvas,model,field,settings,download=false) {
   ctx.fillText(site.label || [coord(site.lat,'N','S'),coord(site.lon,'E','W'),(site.heightM ?? 0)+' m WGS84'].join(' · '),200,30,384);
   text((result.hasRise?'Rise':'Visible from')+'  '+utc(result.start)+' UTC',200,311,'#e1eaf1','12px sans-serif');
   text((result.hasSet?'Set':'Visible through')+'  '+utc(result.stop)+' UTC',200,326,'#e1eaf1','12px sans-serif');
-  text('Maximum '+result.elevation.toFixed(1)+'° · Stars at '+clock(result.peak)+' UTC',200,341,'#b8cad8','11px sans-serif');
+  text('Maximum '+result.elevation.toFixed(1)+'° · '+(field?.sky?.phase ?? 'Sky')+' at '+clock(result.peak)+' UTC',200,341,'#b8cad8','11px sans-serif');
   if (!result.hasRise || !result.hasSet) text('Visible interval limited by search or ephemeris coverage',200,353,'#b8cad8','10px sans-serif');
   if (model.window) text('Observing window '+clock(model.window.start)+' → '+clock(model.window.stop)+' UTC',200,363,'#fce3a2','10px sans-serif');
   ctx.textAlign='right';ctx.fillStyle='#b8cad8';ctx.font='10px sans-serif';
@@ -173,7 +176,7 @@ function passSources(target,result) {
 
 export function bindPassChart(panel,getPhotometry=()=>({})) {
   panel.insertAdjacentHTML('beforeend','<h3>All-sky pass</h3><canvas data-pass-sky width="1200" height="1200" style="display:block;width:100%;height:auto;aspect-ratio:1" role="img" aria-label="Local sky, north up and east left"></canvas>'+
-    '<p data-pass role="status"></p><p data-pass-light hidden></p><button type="button" class="orbit-link" data-download-pass disabled>Download pass PNG</button>');
+    '<p data-sky-time></p><p data-pass role="status"></p><p data-pass-light hidden></p><button type="button" class="orbit-link" data-download-pass disabled>Download pass PNG</button>');
   const canvas=panel.querySelector('canvas'), summary=panel.querySelector('[data-pass]'), button=panel.querySelector('[data-download-pass]');
   const light=panel.querySelector('[data-pass-light]');
   let generation=0,context=null,model=null,focused=null;
@@ -191,6 +194,10 @@ export function bindPassChart(panel,getPhotometry=()=>({})) {
   function draw() {
     canvas.dataset.skyUtc=field?new Date(field.time).toISOString():'';
     canvas.dataset.skyStars=String(field?.visible.length ?? 0);
+    const sky=field?.sky;
+    panel.querySelector('[data-sky-time]').textContent=field?
+      (model?'Pass maximum':'Map time')+' · '+utc(field.time)+' UTC · '+
+      (sky?sky.phase+' · Sun '+sky.sun.elevation.toFixed(1)+'° (clear sky)':'Solar position unavailable'):'';
     render(canvas,model,field,grids);
   }
   for (const [key,input] of Object.entries(inputs)) {

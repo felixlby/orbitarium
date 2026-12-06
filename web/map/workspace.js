@@ -26,18 +26,19 @@ export function bindWorkspace(root, canvas, getView, settingsApi, onPanel, onOrb
   yearAxis.setGain(orbitSettings.scrubGain);
   const narrow = matchMedia('(max-width:620px)');
   let displayedSecond, referenceWorld;
-  const directory = bindDirectory(root,getView,() => { if (narrow.matches) selectPanel(''); });
+  const directory = bindDirectory(root,getView,() => { if (narrow.matches || root.dataset.mapMode==='flat') selectPanel(''); });
   const inspector=find('.orbit-inspector'), credits=find('[data-provenance]');
   const creditHome=document.createComment('map credits');
   credits.before(creditHome);
   const wide=matchMedia('(min-width:861px)');
   function syncDock() {
-    const docked=wide.matches && !inspector.hidden && inspector.dataset.collapsed!=='true';
+    const docked=root.dataset.mapMode!=='flat' && wide.matches && !inspector.hidden && inspector.dataset.collapsed!=='true';
     root.classList.toggle('with-floating-inspector',docked);
     if (docked && credits.parentElement!==inspector) inspector.append(credits);
     if (!docked && credits.parentElement===inspector) creditHome.after(credits);
   }
   new MutationObserver(syncDock).observe(inspector,{attributes:true,attributeFilter:['hidden','data-collapsed']});
+  new MutationObserver(syncDock).observe(root,{attributes:true,attributeFilter:['data-map-mode']});
   wide.addEventListener('change',syncDock);
 
   function selectPanel(name) {
@@ -269,6 +270,7 @@ export function bindWorkspace(root, canvas, getView, settingsApi, onPanel, onOrb
     openTonightPass(id,time) {
       const view=getView();
       if (!view?.catalog.byId.has(id)) return;
+      if (root.dataset.mapMode==='flat') location.hash='globe';
       if (!wide.matches) selectPanel('');
       view.select(id);
       seek(time,true);

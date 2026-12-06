@@ -31,7 +31,8 @@ function layerSettings(settings) {
 }
 let layers = layerSettings(preference('layers',configuration.layers || defaultMapLayers));
 const sources=bindSources(root.querySelector('[data-sources-content]'),()=>view);
-const observer = bindObserver(root,()=>view,{openTonightPass:(id,time)=>workspace.openTonightPass(id,time)});
+const observer = bindObserver(root,()=>view,{openTonightPass:(id,time)=>workspace.openTonightPass(id,time),
+  enterFlatMap:()=>workspace.selectPanel('')});
 window.Orbitarium = Object.freeze({
   sampleAtmosphere,
   getMapLayers: () => ({...layers}),
@@ -89,7 +90,7 @@ const imports = bindImports(root,{
   selectPanel:workspace.selectPanel,
   onPackageError:showLoadError,
 });
-if (matchMedia('(min-width:900px)').matches) workspace.selectPanel('targets');
+if (root.dataset.mapMode!=='flat' && matchMedia('(min-width:900px)').matches) workspace.selectPanel('targets');
 async function texture(url,priority='auto') {
   const img=new Image(); img.fetchPriority=priority; img.src=await imagerySource(url); await img.decode(); return img;
 }
@@ -141,6 +142,7 @@ async function install(pack,preserveView = false,onProgress,background=false) {
     if (!view) {
       view = new OrbitMap(canvas,document.getElementById('labels'),maps,visibility);
       view.onFirstFrame=finishStartup;
+      view.onFlatAppearance=()=>observer.update(true);
       view.onStartupRenderError=showLoadError;
       let observationSecond;
       view.onTime = (ms,changed) => {

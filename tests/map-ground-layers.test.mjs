@@ -3,7 +3,16 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { Mesh, SphereGeometry } from '../web/vendor/three/three.module.min.js';
-import { footprintRing, GroundCoverageMask, subpoint, surfaceLift } from '../web/map/ground-projection.js';
+import { footprintRing, GroundCoverageMask, mapSegment, subpoint, surfaceLift } from '../web/map/ground-projection.js';
+
+test('flat ground tracks cross both map edges without drawing a line across the interior',()=>{
+  const points=[],ctx={moveTo:(x,y)=>points.push([x,y]),lineTo:(x,y)=>points.push([x,y])};
+  mapSegment(ctx,[359,30],[1,34],360);
+  assert.deepEqual(points,[[359,30],[361,34],[-1,30],[1,34]]);
+  points.length=0;
+  mapSegment(ctx,[1,34],[359,30],360);
+  assert.deepEqual(points,[[1,34],[-1,30],[361,34],[359,30]]);
+});
 
 const three=fileURLToPath(new URL('../web/vendor/three/three.module.min.js',import.meta.url));
 const bundle=await build({entryPoints:[fileURLToPath(new URL('../web/map/ground-layers.js',import.meta.url))],

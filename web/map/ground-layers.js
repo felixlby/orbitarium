@@ -7,7 +7,7 @@ import { footprintRing, GroundCoverageMask, subpoint } from './ground-projection
 const style={transparent:true,depthWrite:false,...surfaceOverlayBlending};
 const earthRate=7.292115e-5;
 
-function groundSample(catalog,target) {
+export function groundSample(catalog,target) {
   const state=new Float64Array(6), q=new THREE.Quaternion(), q0=q.clone(), q1=q.clone();
   const point=new THREE.Vector3();
   return (time,segment=null)=>{
@@ -22,7 +22,7 @@ function groundSample(catalog,target) {
   };
 }
 
-function* groundWindow(catalog,target,time,settings,layers) {
+export function* groundWindow(catalog,target,time,settings,layers) {
   const {world}=catalog, span=trailSpan(target,settings,time);
   const start=Math.max(world.t0,time-1000*span.past), end=Math.min(world.t1,time+1000*span.future);
   const sample=groundSample(catalog,target);
@@ -32,7 +32,7 @@ function* groundWindow(catalog,target,time,settings,layers) {
   let samples=0;
   for (const segment of segments) {
     const from=Math.max(start,segment ? segment.t0_ms+(segment.openStart ? 1 : 0) : target.sat.earliestMs ?? start);
-    const to=Math.min(end,segment?.t1_ms ?? end);
+    const to=Math.min(end,segment ? segment.t1_ms-(segment.openEnd?1:0) : end);
     let connected=false, previousSolution;
     for (let t=from;t<=to;) {
       const state=sample(t,segment);

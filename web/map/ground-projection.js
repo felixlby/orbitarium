@@ -5,6 +5,17 @@ const e2 = 1-(b/a)**2;
 const tau = 2*Math.PI;
 export const surfaceLift = 1.00022;
 
+// An equirectangular map repeats at ±180°. Clip the same short segment at
+// each edge of the canvas instead of connecting across the whole world.
+export function mapSegment(ctx,[x,y],[nextX,nextY],width) {
+  const dx=nextX-x;
+  if (Math.abs(dx)>width/2) {
+    const shift=dx>0?-width:width;
+    ctx.moveTo(x,y);ctx.lineTo(nextX+shift,nextY);
+    ctx.moveTo(x-shift,y);ctx.lineTo(nextX,nextY);
+  } else {ctx.moveTo(x,y);ctx.lineTo(nextX,nextY);}
+}
+
 // The globe texture uses geodetic latitude, so its point direction is the
 // normal of the WGS84 ellipsoid at the observer directly under the spacecraft.
 export function subpoint(x,y,z,out) {
