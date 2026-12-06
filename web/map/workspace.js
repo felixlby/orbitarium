@@ -71,7 +71,7 @@ export function bindWorkspace(root, canvas, getView, settingsApi, onPanel, onOrb
     if (!quick.contains(event.target)) quick.querySelector('details[open]')?.removeAttribute('open');
   });
   root.addEventListener('keydown',event => {
-    if (event.key !== 'Escape') return;
+    if (event.key !== 'Escape' || document.fullscreenElement) return;
     const menu = quick.querySelector('details[open]');
     if (menu) {
       menu.open = false;

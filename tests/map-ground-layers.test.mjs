@@ -19,6 +19,27 @@ const bundle=await build({entryPoints:[fileURLToPath(new URL('../web/map/ground-
   alias:{three},bundle:true,format:'esm',write:false});
 const {GroundLayers}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
 
+test('day/night map follows Earth rotation, solar declination and polar night',async()=>{
+  const source=fileURLToPath(new URL('../web/map/flat-sunlight.js',import.meta.url));
+  const out=await build({entryPoints:[source],alias:{three},bundle:true,format:'esm',write:false});
+  const {groundSunlight}=await import('data:text/javascript;base64,'+Buffer.from(out.outputFiles[0].contents).toString('base64'));
+  let pixels;
+  const ctx={createImageData:(w,h)=>({data:new Uint8Array(w*h*4)}),putImageData:image=>{pixels=image.data;}};
+  const original=globalThis.document;
+  globalThis.document={createElement:()=>({getContext:()=>ctx})};
+  try {
+    const sky=groundSunlight(),rad=Math.PI/180,dec=-23.4*rad;
+    const world={earthQuaternion:(t,q)=>q.setFromAxisAngle({x:0,y:1,z:0},t/43200000*Math.PI),
+      sunTrack:{segments:[{t0_ms:0,t1_ms:86400000,sample:(_,s)=>{s[0]=1.5e8*Math.cos(dec);s[2]=1.5e8*Math.sin(dec);}}]}};
+    const alpha=(lat,lon)=>pixels[(Math.floor((90-lat)*2)*720+Math.floor((lon+180)*2))*4+3];
+    sky(world,0);assert.equal(alpha(0,0),0);assert.equal(alpha(0,179),202);
+    assert.equal(alpha(-88,0),0);assert.equal(alpha(88,0),202);
+    assert.ok(alpha(0,100)>0 && alpha(0,100)<202);
+    sky(world,43200000);assert.equal(alpha(0,0),202);assert.equal(alpha(0,179),0);
+    assert.equal(sky(world,90000000),null);
+  } finally {if (original===undefined) delete globalThis.document;else globalThis.document=original;}
+});
+
 // Independent forward geodetic solution: a ground point and its local zenith.
 function local(phi,lambda) {
   const a=6378.137, e2=.0066943799901413165, sin=Math.sin(phi), cos=Math.cos(phi);

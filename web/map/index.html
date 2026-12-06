@@ -9,11 +9,15 @@
 <div id="status" role="status">Loading orbit map…</div>
 <a class="intro-retry" href="">Reload</a>
 </div>
+<section id="orbitarium" aria-label="Orbitarium">
 <main aria-label="Orbitarium map"><canvas id="map" tabindex="0" aria-label="Orbit map" aria-describedby="help"></canvas>
 <canvas id="labels" aria-hidden="true"></canvas></main>
-<section id="orbitarium" aria-label="Orbitarium">
   <header class="orbit-nav">
     <div class="orbit-brand"><img class="orbit-emblem" src="{{ICON}}" width="24" height="24" alt="">Orbitarium</div>
+    <nav class="orbit-view-switch" aria-label="Map pages">
+      <a href="#globe" data-map-mode="globe" aria-current="page">3D Globe</a>
+      <a href="#ground-map" data-map-mode="flat">2D Map</a>
+    </nav>
     <div class="orbit-quick" aria-label="Map controls">
       <details class="orbit-quick-menu" name="orbit-map-quick">
         <summary aria-label="Focus on a celestial body"><i class="orbit-icon" aria-hidden="true">◎</i><span data-body-label>Earth</span><i class="orbit-icon" aria-hidden="true">⌄</i></summary>
@@ -34,10 +38,6 @@
           <button type="button" data-frame="SE" aria-pressed="false">Sun–Earth rotating</button>
         </div>
       </details>
-      <div class="orbit-view-switch" role="group" aria-label="Map view">
-        <button type="button" data-map-mode="globe" aria-pressed="true">3D Globe</button>
-        <button type="button" data-map-mode="flat" aria-pressed="false" aria-controls="ground-map-page">2D Map</button>
-      </div>
     </div>
   </header>
 
@@ -266,18 +266,27 @@
 
       </div>
     </aside>
-    <section id="ground-map-page" hidden aria-labelledby="ground-map-title">
+  </div>
+    <main id="ground-map-page" hidden aria-labelledby="ground-map-title">
       <header><h2 id="ground-map-title">Ground track</h2><p data-map-epoch></p></header>
-      <canvas width="1440" height="720" role="img" aria-label="Longitude–latitude map of the satellite ground track, footprint and observer"></canvas>
+      <canvas width="1440" height="720" tabindex="0" aria-label="Ground map. Drag to pan, scroll or pinch to zoom. Use arrow keys to pan, plus and minus to zoom, Home to fit the world."></canvas>
+      <div class="ground-map-tools" role="group" aria-label="Map navigation">
+        <button type="button" data-map-zoom="in" aria-label="Zoom in">+</button>
+        <button type="button" data-map-zoom="out" aria-label="Zoom out">−</button>
+        <button type="button" data-map-zoom="fit">Fit world</button>
+        <button type="button" data-map-fullscreen aria-pressed="false">Fullscreen</button>
+      </div>
+      <div class="ground-map-legend">
       <div class="ground-map-key" role="group" aria-label="Ground map layers">
         <label><input type="checkbox" checked data-flat-layer="track"> Ground track</label>
         <label><input type="checkbox" checked data-flat-layer="footprint"> Current footprint</label>
         <label><input type="checkbox" checked data-flat-layer="coverage"> Visibility over time</label>
+        <label title="Dashed line at the geometric solar horizon; darker shading through twilight"><input type="checkbox" checked data-flat-layer="sunlight"> Day / night</label>
         <span data-map-site hidden>◇ Observer</span>
       </div>
       <p data-map-status></p>
-    </section>
-  </div>
+      </div>
+    </main>
 
   <section id="orbit-color-palette" class="orbit-color-palette" role="dialog" aria-labelledby="orbit-color-title" hidden>
     <div class="orbit-side-title"><h2 id="orbit-color-title">Color</h2><button class="orbit-close" type="button" data-close-palette aria-label="Close color palette">×</button></div>
