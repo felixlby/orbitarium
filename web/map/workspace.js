@@ -21,6 +21,20 @@ export function bindWorkspace(root, canvas, getView, settingsApi, onPanel, onOrb
   const time = find('[data-clock]'), date = find('[data-date]'), range = find('#map-time'), play = find('[data-play]');
   const rate = find('[data-rate]'), directionButtons = all('[data-direction]');
   const yearAxis = bindYearAxis(find('.orbit-year-axis'),range,seek);
+  const fullscreen=find('[data-map-fullscreen]');
+  fullscreen.hidden=!document.fullscreenEnabled;
+  function syncFullscreen() {
+    const active=document.fullscreenElement===root, label=active?'Exit fullscreen':'Fullscreen';
+    fullscreen.setAttribute('aria-pressed',String(active));
+    fullscreen.setAttribute('aria-label',label);
+    fullscreen.title=label;find('[data-fullscreen-label]').textContent=label;
+  }
+  fullscreen.addEventListener('click',async()=>{
+    try {
+      if (document.fullscreenElement===root) await document.exitFullscreen();else await root.requestFullscreen();
+    } catch {fullscreen.title='Fullscreen is unavailable in this window';}
+  });
+  document.addEventListener('fullscreenchange',syncFullscreen);
   let orbitSettings=initialSettings('orbits',defaultOrbitSettings,changeOrbitSettings);
   yearAxis.setDays(orbitSettings.timelineDays);
   yearAxis.setGain(orbitSettings.scrubGain);

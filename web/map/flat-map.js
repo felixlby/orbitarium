@@ -151,7 +151,6 @@ export function bindFlatMap(root,getView,getSite,onEnter) {
     const view=getView();
     if (view) {view.flatMapActive=flat;view.projectAgain=view.redraw=true;}
     if (changed && flat && view) onEnter();
-    if (!flat && document.fullscreenElement===root) void document.exitFullscreen().catch(()=>{});
     if (flat) update();else discard();
   }
   for (const input of page.querySelectorAll('[data-flat-layer]')) input.addEventListener('change',()=>{
@@ -159,18 +158,7 @@ export function bindFlatMap(root,getView,getSite,onEnter) {
     if (['coverage','track'].includes(input.dataset.flatLayer)) discard();
     update();
   });
-  for (const button of page.querySelectorAll('[data-map-zoom]')) button.addEventListener('click',()=>navigation.command(button.dataset.mapZoom));
-  const full=page.querySelector('[data-map-fullscreen]');
-  full.hidden=!document.fullscreenEnabled;
-  full.addEventListener('click',async()=>{
-    try {
-      if (document.fullscreenElement===root) await document.exitFullscreen();else await root.requestFullscreen();
-    } catch {full.title='Fullscreen is unavailable in this window';}
-  });
-  document.addEventListener('fullscreenchange',()=>{
-    full.setAttribute('aria-pressed',String(document.fullscreenElement===root));
-    full.textContent=document.fullscreenElement===root?'Exit fullscreen':'Fullscreen';
-  });
+  for (const button of root.querySelectorAll('[data-map-zoom]')) button.addEventListener('click',()=>navigation.command(button.dataset.mapZoom));
   window.addEventListener('hashchange',syncMode);syncMode();
   return update;
 }

@@ -579,6 +579,15 @@ try {
   await page.goBack();
   await page.waitForFunction(()=>document.querySelector('#ground-map-page').hidden);
   assert.equal(await page.locator('[data-inspector-color]').inputValue(),'#88b6d2');
+  const fullscreen=page.locator('.orbit-nav [data-map-fullscreen]');
+  await fullscreen.click();
+  await page.waitForFunction(()=>document.fullscreenElement?.id==='orbitarium');
+  await flatLink.click();assert.equal(await fullscreen.getAttribute('aria-label'),'Exit fullscreen');
+  await page.getByRole('link',{name:'3D Globe'}).click();
+  assert.equal(await page.evaluate(()=>document.fullscreenElement?.id),'orbitarium');
+  await fullscreen.click();
+  await page.waitForFunction(()=>!document.fullscreenElement);
+  assert.equal(await fullscreen.getAttribute('aria-label'),'Fullscreen');
 
   assert.deepEqual(await page.evaluate(()=>indexedDB.databases()),[],'static edition never creates an orbit database');
   assert.ok(requests.filter(u=>/^https?:/.test(u)).every(u=>new URL(u).origin==='http://127.0.0.1:'+server.address().port &&
