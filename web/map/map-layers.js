@@ -4,6 +4,7 @@ import skyCatalog from '../assets/stars.json' with {type:'json'};
 import { skyDirection, sphericalLinePositions } from '../sky.js';
 import { Occupancy } from '../labels.js';
 import { surfaceOverlayBlending } from '../atmosphere/pass.js';
+import { siteAirMaterial } from './site-atmosphere.js';
 
 export const defaultMapLayers = Object.freeze({borders:false, placeNames:false, constellations:false});
 
@@ -55,11 +56,20 @@ export class MapLayers {
   constructor(sky) {
     this.sky = sky;
     this.settings = {...defaultMapLayers};
+    this.sites = [];
+    this.siteHits = [];
+    this.airScene=new THREE.Scene();
+    this.airGroup=new THREE.Group();
+    this.airScene.add(this.airGroup);
+    this.airUniforms={opaqueDepth:{value:null},viewport:{value:new THREE.Vector2()},logFar:{value:0}};
+    this.sunDirection=new THREE.Vector3();
+    this.earthInverse=new THREE.Quaternion();
     this.grid = new Occupancy();
     this.frameFromInertial = new THREE.Matrix3();
     this.viewFromFrame = new THREE.Matrix3();
     this.point = new THREE.Vector3();
     this.ray = new THREE.Vector3();
+    this.viewForward = new THREE.Vector3();
     this.earthVector = new THREE.Vector3();
     this.moonVector = new THREE.Vector3();
   }
@@ -67,6 +77,68 @@ export class MapLayers {
   attachEarth(earth) {
     this.earth = earth;
     if (this.borders) earth.add(this.borders);
+    this.attachSiteModels();
+  }
+
+  setSites(sites) {
+    if (this.siteRecords===sites) return;
+    this.siteRecords=sites;
+    this.siteHits.length=0;
+    for (const {model,air} of this.sites) {
+      model.removeFromParent();
+      model.material.dispose();
+      air.removeFromParent();
+      air.material.dispose();
+    }
+    this.sites=sites.map(site=>({...site,record:site,kind:'site',direction:skyDirection(site.lon,site.lat)}))
+      .sort((a,b)=>Number(Boolean(b.active))-Number(Boolean(a.active)));
+    for (const row of this.sites) {
+      this.siteGeometry ??= new THREE.SphereGeometry(1,24,16);
+      const color=row.color || '#83d9ff';
+      row.model=new THREE.Mesh(this.siteGeometry,new THREE.MeshPhongMaterial({
+        color,emissive:color,emissiveIntensity:.85,shininess:25
+      }));
+      row.model.name=row.name || 'Observer';
+      row.model.scale.setScalar(.005);
+      row.air=new THREE.Mesh(this.siteGeometry,siteAirMaterial(color,this.airUniforms));
+      row.air.quaternion.setFromUnitVectors(THREE.Object3D.DEFAULT_UP,row.direction);
+      this.airGroup.add(row.air);
+    }
+    this.attachSiteModels();
+  }
+
+  attachSiteModels() {
+    if (!this.earth || !this.sites.length) return;
+    // The tessellated globe lies slightly inside its analytic sphere. Anchor
+    // the centre on the actual triangle so even a close-up shows a hemisphere.
+    const surface=this.earth.isMesh && new THREE.Mesh(this.earth.geometry,this.earth.material);
+    const ray=new THREE.Raycaster();
+    for (const {model,direction,air} of this.sites) {
+      ray.ray.origin.copy(direction).multiplyScalar(2);
+      ray.ray.direction.copy(direction).negate();
+      const hit=surface && ray.intersectObject(surface,false)[0];
+      model.position.copy(hit?.point || direction);
+      air.position.copy(model.position);
+      this.earth.add(model);
+    }
+  }
+
+  drawSiteAir(renderer,camera,bodies,cache) {
+    if (!this.sites.length || !cache) return;
+    this.airGroup.position.copy(bodies.earth.position);
+    this.airGroup.quaternion.copy(bodies.earth.quaternion);
+    this.sunDirection.subVectors(bodies.light.position,bodies.earth.position).normalize();
+    this.sunDirection.applyQuaternion(this.earthInverse.copy(this.airGroup.quaternion).invert());
+    const {opaqueDepth,viewport,logFar}=this.airUniforms;
+    opaqueDepth.value=cache.depthTexture;
+    viewport.value.set(cache.width,cache.height);
+    logFar.value=Math.log2(camera.far+1);
+    for (const {model,air,direction} of this.sites) {
+      air.scale.setScalar(4*model.scale.x);
+      const daylight=THREE.MathUtils.smoothstep(direction.dot(this.sunDirection),-.1,.25);
+      air.material.uniforms.strength.value=1.4-daylight;
+    }
+    renderer.render(this.airScene,camera);
   }
 
   set(settings) {
@@ -89,8 +161,22 @@ export class MapLayers {
     if (this.figures) this.figures.visible = this.settings.constellations;
   }
 
+  pickSite(x,y) {
+    let nearest=null,nearestDistance=Infinity;
+    for (const hit of this.siteHits) {
+      const {box}=hit;
+      if (box && x>=box.x && x<=box.x+box.width && y>=box.y && y<=box.y+box.height) return hit.row.record;
+      const distance=(x-hit.x)**2+(y-hit.y)**2;
+      if (hit.radius>=1 && distance<=(hit.radius+2)**2 && distance<nearestDistance) {
+        nearestDistance=distance;nearest=hit.row.record;
+      }
+    }
+    return nearest;
+  }
+
   drawLabels(canvas,camera,bodies,width,height,markerRects = []) {
-    if (!this.settings.placeNames && !this.settings.constellations) return;
+    this.siteHits.length=0;
+    if (!this.sites.length && !this.settings.placeNames && !this.settings.constellations) return;
     const ctx = canvas.getContext('2d'), grid = this.grid;
     const {earth,moon,moonRadius} = bodies;
     const earthVector = this.earthVector.subVectors(earth.position,camera.position);
@@ -99,6 +185,7 @@ export class MapLayers {
     const globeRadiusPx = focalPx/Math.sqrt(Math.max(.0001,earthVector.lengthSq()-1));
     this.frameFromInertial.copy(this.sky.fromFrame).transpose();
     this.viewFromFrame.setFromMatrix4(camera.matrixWorldInverse);
+    this.viewForward.setFromMatrixColumn(camera.matrixWorld,2).negate();
     grid.clear();
     for (const r of markerRects) grid.add({x:r.left,y:r.top,width:r.right-r.left,height:r.bottom-r.top});
     ctx.save();
@@ -107,22 +194,34 @@ export class MapLayers {
     const place = (row) => {
       const {kind,rank,direction,name} = row;
       const p = this.point.copy(direction), ray = this.ray;
+      let distance;
       if (kind === 'sky') {
         p.applyMatrix3(this.frameFromInertial);
         if (blockedBySphere(p,earthVector,1) || blockedBySphere(p,moonVector,moonRadius)) return;
         ray.copy(p);
       } else {
-        if (globeRadiusPx < (kind==='country' ? 38+rank*9 : 95+rank*32)) return;
+        if (kind!=='site' && globeRadiusPx < (kind==='country' ? 38+rank*9 : 95+rank*32)) return;
         p.applyQuaternion(earth.quaternion);
+        ray.copy(p).multiplyScalar(kind==='site'?row.model.position.length():1).add(earthVector);
+        if (kind==='site') {
+          const depth=ray.dot(this.viewForward);
+          row.model.scale.setScalar(Math.min(.018,(row.active?5:4)*Math.max(camera.near,depth)/focalPx));
+        }
         if (-p.dot(earthVector) <= 1) return; // Point lies beyond Earth's local horizon.
-        ray.copy(p).add(earthVector);
-        const distance = ray.length();
+        distance = ray.length();
         ray.multiplyScalar(1/distance);
         if (blockedBySphere(ray,moonVector,moonRadius,distance)) return;
       }
       ray.applyMatrix3(this.viewFromFrame);
       if (ray.z >= 0) return;
       const x = width/2-focalPx*ray.x/ray.z, y = height/2+focalPx*ray.y/ray.z;
+      if (kind==='site') {
+        const r=row.model.scale.x*focalPx/(-ray.z*distance);
+        if (x+r<0 || x-r>width || y+r<0 || y-r>height) return;
+        grid.add({x:x-r,y:y-r,width:2*r,height:2*r});
+        this.siteHits.push({row,x,y,radius:r});
+        return;
+      }
       if (x<0 || x>width || y<10 || y>height-10) return;
       const length = row.width ??= ctx.measureText(name).width;
       const box = {x:kind==='city' ? x+4 : x-length/2, y:y-6, width:length, height:12};
@@ -132,6 +231,28 @@ export class MapLayers {
       ctx.strokeText(name,box.x,y);
       ctx.fillText(name,box.x,y);
     };
+    for (const site of this.sites) place(site);
+    for (const hit of this.siteHits) {
+      const {row,x,y}=hit;
+      if (!row.name) continue;
+      ctx.font=(row.active?'600 ':'')+'11px "Segoe UI",sans-serif';
+      ctx.fillStyle=row.color || '#83d9ff';
+      const length=Math.min(row.width ??= ctx.measureText(row.name).width,Math.max(1,width-8));
+      let best,cost=Infinity;
+      for (const dy of [0,-14,14,-28,28]) {
+        for (const dx of [8,-8-length]) {
+          const box={x:Math.max(4,Math.min(width-length-4,x+dx)),y:Math.max(2,Math.min(height-15,y+dy-6)),width:length,height:13};
+          const hits=grid.hits(box);
+          if (hits<cost) {best=box;cost=hits;}
+          if (cost===0) break;
+        }
+        if (cost===0) break;
+      }
+      grid.add(best);
+      hit.box=best;
+      ctx.strokeText(row.name,best.x,best.y+6,length);
+      ctx.fillText(row.name,best.x,best.y+6,length);
+    }
     if (this.settings.placeNames && globeRadiusPx>40) {
       ctx.font='11px "Segoe UI",sans-serif'; ctx.fillStyle='#e4e6dc';
       for (const row of this.places) place(row);

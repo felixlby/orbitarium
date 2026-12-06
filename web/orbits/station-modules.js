@@ -37,6 +37,29 @@ export function stationSolution(member,time) {
   return member.group.solutions.find(candidate => time >= candidate.joined) || null;
 }
 
+// A docked assembly can appear under several catalog IDs in a multi-target search.
+// Merge only identical windows propagated from the same solution throughout.
+export function distinctStationWindows(rows,selected) {
+  const results=[],windows=new Map();
+  for (const row of rows) {
+    const member=row.target.stationMember, solution=stationSolution(member,row.start);
+    if (!solution || stationSolution(member,row.stop)!==solution) {
+      results.push(row);
+      continue;
+    }
+    const key=[solution.target.id,row.start,row.peak,row.stop].join('|');
+    const index=windows.get(key);
+    if (index===undefined) {
+      windows.set(key,results.length);
+      results.push(row);
+    } else if (row.target.id===selected ||
+        (results[index].target.id!==selected && member===member.group.members[0])) {
+      results[index]=row;
+    }
+  }
+  return results;
+}
+
 // Prefer the selected catalog entry for picking and labeling a shared position.
 export function stationMarkerDuplicates(groups,time,selected,valid,duplicates) {
   duplicates.clear();

@@ -18,6 +18,11 @@
 #orbitarium [data-ground-window], #orbitarium [data-pass] { margin-top:5px; }
 #orbitarium [data-angles] { font-variant-numeric:tabular-nums; margin:4px 0; }
 #orbitarium [data-pass-chart] { margin:10px 0; }
+#orbitarium .week-passes {display:grid;gap:6px;margin-bottom:12px;}
+#orbitarium .week-passes p {margin:0;font:11px/1.45 var(--label-font);color:var(--dim);}
+#orbitarium .week-passes [data-week-visibility] {color:#fce3a2;}
+#orbitarium .week-passes > button {justify-self:start;}
+#orbitarium .week-passes button:disabled {opacity:.45;}
 #orbitarium .pass-grid-controls { display:flex; flex-wrap:wrap; gap:3px 12px; margin:10px 0 0; padding:0; border:0; }
 #orbitarium .pass-grid-controls legend { color:var(--dim); font:11px var(--label-font); margin-bottom:4px; }
 #orbitarium .pass-grid-controls label { display:inline-flex; align-items:center; gap:4px; min-height:24px; font:12px var(--label-font); }
@@ -59,13 +64,36 @@
 }
 #orbitarium > main[aria-label="Orbitarium map"] { position:fixed;inset:0;pointer-events:auto; }
 #orbitarium[data-map-mode="flat"] > main[aria-label="Orbitarium map"] { visibility:hidden; }
-#orbitarium .orbit-nav { justify-content:flex-start; background:#0b141ce8; border-bottom:1px solid #293641; }
+#orbitarium[data-site-picker] :is(#map,#ground-map-page canvas) { cursor:crosshair !important; }
+#orbitarium[data-ground-sky] > main { visibility:hidden; }
+#station-sky { position:fixed;inset:0;pointer-events:auto;background:#080e16; }
+#station-sky canvas { display:block;width:100%;height:100%;touch-action:manipulation;outline-offset:-3px; }
+#station-sky .station-sky-hud { position:absolute;top:calc(var(--top) + 10px);left:calc(var(--rail) + 23px);
+  max-width:min(360px,calc(100% - var(--rail) - 40px));padding:8px 12px;border:1px solid var(--line);
+  border-radius:7px;background:#121820e8;font-variant-numeric:tabular-nums; }
+#station-sky [data-ground-sky-status] { color:var(--dim);margin:4px 0; }
+#orbitarium:not([data-ground-sky]) [data-exit-ground-sky],
+#orbitarium[data-ground-sky] .orbit-quick :is(.orbit-quick-menu,.ground-map-tools) { display:none; }
+#orbitarium [data-exit-ground-sky] { pointer-events:auto;color:#aad9f3;padding:4px 8px; }
+#station-sky .station-sky-hud { pointer-events:none; }
+@media(min-width:861px) {
+  #orbitarium:has(.orbit-workspace[data-panel]:not([data-panel=""])) .station-sky-hud {
+    left:calc(var(--rail) + 374px);max-width:min(360px,calc(100% - var(--rail) - 700px));
+  }
+}
+@media(max-width:700px) {
+  #orbitarium[data-ground-sky] .orbit-inspector { display:none; }
+}
+#orbitarium .orbit-nav { justify-content:flex-start; }
 #orbitarium .orbit-quick { margin-left:auto; }
 #orbitarium .orbit-view-switch { display:flex; flex:none; align-items:center; padding:2px; gap:2px; margin-left:6px; border:1px solid var(--line); background:#111922; border-radius:7px; pointer-events:auto; }
 #orbitarium .orbit-view-switch a { padding:4px 8px; border-radius:4px; font:600 11px var(--label-font); white-space:nowrap; color:var(--dim); text-decoration:none; }
 #orbitarium .orbit-view-switch a[aria-current="page"] { background:#314658; color:white; }
 #orbitarium[data-map-mode="flat"] { background:#0b121a; }
-#orbitarium[data-map-mode="flat"] :is(.orbit-inspector,.orbit-quick-menu) { display:none; }
+#orbitarium[data-map-mode="flat"] .orbit-quick-menu { display:none; }
+#orbitarium .ground-observation select {width:100%;min-width:0;background:var(--field);color:var(--ink);border:1px solid var(--line);padding:5px;}
+#orbitarium [data-observer-panel] input[type="checkbox"] {width:auto;justify-self:start;}
+#orbitarium [data-observer-panel] input[type="color"] {height:30px;padding:2px;}
 #orbitarium #ground-map-page { position:fixed; inset:0; overflow:hidden; pointer-events:auto; background:#0b1723; }
 #ground-map-page header, #ground-map-page .ground-map-legend { position:absolute; z-index:1; border:1px solid #34414c; background:#121820ed; border-radius:8px; padding:7px 10px; }
 #ground-map-page header { top:calc(var(--top) + 9px); left:calc(var(--rail) + 22px); pointer-events:none; max-width:calc(100% - var(--rail) - 240px); }

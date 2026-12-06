@@ -86,6 +86,59 @@ export class OrbitNavigation {
     this.controls._quat.setFromUnitVectors(up,worldUp);
     this.controls._quatInverse.copy(this.controls._quat).invert();
   }
+  orbitSite(earth,localPoint) {
+    if (this.site?.point.distanceToSquared(localPoint)<1e-16) return;
+    const {camera,controls}=this;
+    const point=localPoint.clone().applyQuaternion(earth.quaternion).add(earth.position);
+    const up=localPoint.clone().normalize().applyQuaternion(earth.quaternion);
+    const offset=camera.position.clone().sub(point);
+    const distance=Math.max(.012,Math.min(3.6,offset.length()));
+    const angle=Math.max(.14,Math.min(1.33,offset.angleTo(up)));
+    const horizontal=offset.projectOnPlane(up);
+    // An observer at either pole or directly below the eye still has a
+    // well-defined horizontal orbit. Use the current screen basis there.
+    if (horizontal.lengthSq()<1e-12) horizontal.set(0,1,0).applyQuaternion(camera.quaternion).projectOnPlane(up);
+    if (horizontal.lengthSq()<1e-12) horizontal.set(1,0,0).applyQuaternion(camera.quaternion).projectOnPlane(up);
+    this.site ??= {enablePan:controls.enablePan,minPolarAngle:controls.minPolarAngle,
+      maxPolarAngle:controls.maxPolarAngle,minDistance:controls.minDistance};
+    this.site.point=localPoint.clone();
+    this.site.rotation=earth.quaternion.clone();
+    this.freeUp=this.flight=null;
+    this.stopInertia();
+    controls.enablePan=false;
+    controls.minDistance=.00015;
+    controls.minPolarAngle=.025;
+    controls.maxPolarAngle=Math.PI/2-.04;
+    controls.target.copy(point);
+    camera.position.copy(point).addScaledVector(up,distance*Math.cos(angle))
+      .addScaledVector(horizontal.normalize(),distance*Math.sin(angle));
+    this.applyUp(up);
+    controls.update();
+  }
+  updateSite(earth) {
+    const site=this.site, {camera,controls}=this;
+    const point=this.a.copy(site.point).applyQuaternion(earth.quaternion).add(earth.position);
+    if (site.rotation.equals(earth.quaternion) && controls.target.equals(point)) return;
+    const delta=this.rotation.copy(site.rotation).invert().premultiply(earth.quaternion);
+    camera.position.sub(controls.target).applyQuaternion(delta).add(point);
+    controls.target.copy(point);
+    this.applyUp(this.up.copy(site.point).normalize().applyQuaternion(earth.quaternion));
+    site.rotation.copy(earth.quaternion);
+  }
+  leaveSite(earth,overview=false) {
+    if (!this.site) return;
+    const {enablePan,minDistance,minPolarAngle,maxPolarAngle}=this.site;
+    this.site=null;
+    this.stopInertia();
+    Object.assign(this.controls,{enablePan,minDistance,minPolarAngle,maxPolarAngle});
+    this.applyUp(worldUp);
+    this.controls.target.copy(earth.position);
+    if (overview) {
+      this.camera.position.sub(earth.position).setLength(4.6).add(earth.position);
+      this.controls.minDistance=1.04;
+      this.controls.update();
+    }
+  }
   gravityApplies(target,radial,earth) {
     if (radial.lengthSq()>=(1+gravityCeilingKm/RE_KM)**2) return false;
     if (!target.sat && (target.track?.center!=='earth' || ['NEOCP_GEO','EARTH_NEAR_HELIO'].includes(target.regime))) return false;

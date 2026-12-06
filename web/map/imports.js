@@ -1,5 +1,5 @@
 import { mapEphemeris } from '../ephemeris.js';
-import { catalogCheckCount, openStaticCatalog, previewCatalog, sidecar } from '../data/live-catalog.js';
+import { catalogCheckCount, keepTrackCatalogURL, openStaticCatalog, previewCatalog, sidecar } from '../data/live-catalog.js';
 import { checkedTrack, mergeTracks, readPackage } from '../data/package.js';
 import { readCatalogFiles, fromStoredTles, saveCatalog } from '../leo/catalog-import.js';
 import { loadTLEFromURL, mergeRecord, TLE_SOURCES } from '../orbits/tle-loader.js';
@@ -180,6 +180,7 @@ export function bindImports(root, {getPack, install, getTime, selectPanel, onPac
   const method = find('[data-method]'), provider = find('[data-source]'), action = find('[data-import-action]');
   const file = find('#package'), folder = find('[data-folder]'), feedback = find('.orbit-feedback');
   const progress = find('[data-import-progress]');
+  const updateAll = find('[data-update-all]');
   const tleList = find('[data-tle-source]'), missions = find('[data-mission]'), listCandidates = find('[data-candidate-list]');
   const usePublished = find('[data-use-published]'), packageLabel = find('[data-active-package]');
   let scope = publishedScope, loadedRevision, base, baseDigest, baseScope;
@@ -202,10 +203,11 @@ export function bindImports(root, {getPack, install, getTime, selectPanel, onPac
     for (const label of root.querySelectorAll('[data-channel-field]')) label.hidden = !online || label.dataset.channelField !== source;
     listCandidates.hidden = !online || source !== 'mpc';
     const local = {package:'Choose ZIP…',tle:'Choose TLE files…',folder:'Choose TLE folder…'};
-    const labels = {celestrak:'Fetch catalog',sscweb:missionList.length ? 'Fetch trajectory' : 'List missions',
+    const labels = {celestrak:'Fetch catalog',keeptrack:'Fetch catalog',sscweb:missionList.length ? 'Fetch trajectory' : 'List missions',
       mpc:'Fetch trajectory',horizons:'Fetch trajectory',catalog:'Update catalog',mission:'Refresh mission ephemerides'};
     action.textContent = online ? labels[source] : local[method.value];
     action.disabled = busy;
+    updateAll.disabled = busy;
     listCandidates.disabled = busy;
     method.disabled = provider.disabled = busy;
     usePublished.hidden = method.value !== 'package' || scope === publishedScope;
@@ -215,7 +217,7 @@ export function bindImports(root, {getPack, install, getTime, selectPanel, onPac
   }
   async function run(work) {
     if (busy) return;
-    busy = true; updateMenu(); progress.hidden=false; showProgress('Loading…');
+    busy = true; updateMenu(); progress.hidden=false; feedback.title=''; showProgress('Loading…');
     try { await work(); } catch (error) { report(error.message); }
     finally { busy = false; progress.hidden=true; updateMenu(); }
   }
@@ -240,19 +242,24 @@ export function bindImports(root, {getPack, install, getTime, selectPanel, onPac
     report(stats.join(' · '));
   }
 
+  async function refreshMissions() {
+    let status = await json('/api/library/missions',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:'{}'});
+    while (status.running) {
+      await new Promise(resolve=>setTimeout(resolve,2500));
+      status = await json('/api/library/missions');
+    }
+    if (status.result?.error) throw new Error(status.result.error);
+    if (!Array.isArray(status.result?.targets)) throw new Error('No mission refresh result.');
+    return status.result;
+  }
+  const refreshCatalog = () => json('/api/catalog',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
   async function fetchOnline() {
     const channel = provider.value;
     if (channel === 'mission') {
       showProgress('Checking official mission products…');
-      let status = await json('/api/library/missions',{method:'POST',
-        headers:{'Content-Type':'application/json'},body:'{}'});
-      while (status.running) {
-        await new Promise(resolve=>setTimeout(resolve,2500));
-        status = await json('/api/library/missions');
-      }
-      if (status.result?.error) throw new Error(status.result.error);
+      const {targets,errors=[]} = await refreshMissions();
       await loadDatabase(true);
-      const {targets=[],errors=[]} = status.result || {};
       report(targets.length+' targets with official products'+(errors.length ? ' · '+errors.length+' product checks incomplete' : '')+
         (scope!==publishedScope ? ' · Saved to the published catalog' : ''));
       feedback.title = errors.map(item=>item.target+' · '+item.error).join('\n');
@@ -260,17 +267,17 @@ export function bindImports(root, {getPack, install, getTime, selectPanel, onPac
     }
     if (channel === 'catalog') {
       showProgress('Checking catalog publication…');
-      await json('/api/catalog',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+      await refreshCatalog();
       await loadDatabase(true);
       report(scope===publishedScope?'Published catalog is current':'Published catalog updated · imported package remains selected');
       return;
     }
     const pack = requirePack();
-    if (channel === 'celestrak') {
-      const selected = TLE_SOURCES[tleList.value];
+    if (channel === 'celestrak' || channel === 'keeptrack') {
+      const selected = channel === 'keeptrack' ? {name:'KeepTrack',url:keepTrackCatalogURL} : TLE_SOURCES[tleList.value];
       showProgress('Downloading '+selected.name+'…');
       const result = await loadTLEFromURL(selected.url,fraction=>showProgress('Parsing catalog',fraction));
-      for (const sat of result.satellites) sat.origin = 'CelesTrak · ' + selected.name;
+      for (const sat of result.satellites) sat.origin = channel === 'keeptrack' ? 'KeepTrack' : 'CelesTrak · ' + selected.name;
       await applyTles(result);
       return;
     }
@@ -367,6 +374,34 @@ export function bindImports(root, {getPack, install, getTime, selectPanel, onPac
     await usePublishedPackage();
     await loadDatabase();
     report('Using the published database catalog');
+  }));
+  updateAll.addEventListener('click',() => void run(async () => {
+    const results = [];
+    async function update(name, work) {
+      showProgress('Checking '+name+'…');
+      try { results.push(name+': '+await work()); }
+      catch (error) { results.push(name+': failed ('+error.message+')'); }
+      report(results.join(' · '));
+    }
+    for (const [name,url] of [['KeepTrack',keepTrackCatalogURL],['CelesTrak',TLE_SOURCES.active.url]]) {
+      await update(name,async () => {
+        const {satellites,invalid}=await loadTLEFromURL(url,f=>showProgress('Parsing '+name,f));
+        for (const sat of satellites) sat.origin=name;
+        await saveCatalog(satellites);
+        return satellites.length+' checked'+(invalid?' · '+invalid+' invalid':'');
+      });
+    }
+    await update('Cislunar Eye',async () => { await refreshCatalog(); return 'catalog checked'; });
+    await update('Official missions',async () => {
+      const {targets,errors=[]}=await refreshMissions();
+      feedback.title=errors.map(item=>item.target+' · '+item.error).join('\n');
+      return 'Targets with products: '+targets.length+(errors.length?' · '+errors.length+' product checks incomplete':'');
+    });
+    showProgress('Reloading the local satellite library…');
+    try { await loadDatabase(true); }
+    catch (error) { results.push('Map reload failed: '+error.message); }
+    if (scope!==publishedScope) results.push('Catalog and mission updates use the published library; imported package stays selected');
+    report(results.join(' · '));
   }));
   action.addEventListener('click',() => {
     if (method.value === 'online') void run(fetchOnline);

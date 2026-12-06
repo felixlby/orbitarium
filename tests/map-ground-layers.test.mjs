@@ -3,7 +3,32 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { Mesh, SphereGeometry } from '../web/vendor/three/three.module.min.js';
-import { footprintRing, GroundCoverageMask, mapSegment, subpoint, surfaceLift } from '../web/map/ground-projection.js';
+import { footprintRing, groundMapPoint, GroundCoverageMask, mapSegment, subpoint, surfaceLift } from '../web/map/ground-projection.js';
+import { projectGroundTrack, strokeGroundTrack } from '../web/map/flat-ground-track.js';
+
+test('ground tracks follow the orbit style across samples, time boundaries, map wraps and gaps',t=>{
+  const previous=globalThis.Path2D;
+  globalThis.Path2D=class {constructor(){this.commands=[];}moveTo(x,y){this.commands.push(['M',x,y]);}lineTo(x,y){this.commands.push(['L',x,y]);}};
+  t.after(()=>{if (previous===undefined) delete globalThis.Path2D;else globalThis.Path2D=previous;});
+  const tracks=projectGroundTrack([
+    {points:[351,8,0,354,8,0,358,8,0,1,8,0,5,8,0],times:[0,3,7,10,14]},
+    {points:[11,8,0,13,8,0],times:[20,22]}
+  ],(values,i)=>[values[i],values[i+1]],360);
+  const strokes=[],ctx={pattern:[],setLineDash(v){this.pattern=v;},stroke(path){strokes.push([this.pattern,this.lineDashOffset,path.commands]);}};
+  for (const style of ['solid','dashed','forecast']) {
+    strokes.length=0;strokeGroundTrack(ctx,tracks,5,style,1);
+    const dash=[6,4];
+    const expected=style==='forecast'?[[],dash,dash,dash]:style==='solid'?[[],[],[]]:[dash,dash,dash];
+    assert.deepEqual(strokes.map(v=>v[0]),expected);
+    assert.deepEqual(ctx.pattern,[]);assert.equal(ctx.lineDashOffset,0,'footprint stays solid');
+    if (style==='forecast') {
+      assert.deepEqual(strokes[0][2],[['M',351,8],['L',354,8],['L',356,8]]);
+      assert.deepEqual(strokes[1][2],[['M',356,8],['L',358,8],['L',360,8]]);
+      assert.deepEqual(strokes[2][2],[['M',0,8],['L',1,8],['L',5,8]]);
+      assert.deepEqual(strokes.map(v=>v[1]),[0,5,9,0],'phase continues through seam and restarts across gap');
+    }
+  }
+});
 
 test('flat ground tracks cross both map edges without drawing a line across the interior',()=>{
   const points=[],ctx={moveTo:(x,y)=>points.push([x,y]),lineTo:(x,y)=>points.push([x,y])};
@@ -53,6 +78,9 @@ test('ground projection gives geodetic nadir and a zero-elevation WGS84 footprin
     const {up,site}=local(lat*Math.PI/180,lon*Math.PI/180), sat=site.map((x,i)=>x+height*up[i]);
     assert.ok(subpoint(...sat,out));
     up.forEach((u,i)=>assert.ok(Math.abs(u-out[i]/surfaceLift)<1e-10));
+    const map={};assert.ok(groundMapPoint(...sat,1440,720,map));
+    assert.ok(Math.abs(map.x-(180+lon)*4)<1e-6);
+    assert.ok(Math.abs(map.y-(90-lat)*4)<1e-5);
     assert.ok(footprintRing(...sat,vertices));
     for (let i=0;i<vertices.length;i+=3) {
       const [x,y,z]=vertices.slice(i,i+3);
@@ -62,6 +90,7 @@ test('ground projection gives geodetic nadir and a zero-elevation WGS84 footprin
     }
   }
   assert.equal(subpoint(0,0,0,out),false);
+  assert.equal(groundMapPoint(0,0,0,1440,720,{}),false);
   assert.equal(footprintRing(6378,0,0,vertices),false);
 });
 
@@ -95,10 +124,21 @@ test('ground layers follow Earth rotation and clear the instantaneous footprint 
   assert.ok(Math.abs(coords[0]-surfaceLift)<1e-6 && Math.abs(coords[2])<1e-6);
   // No line joins the first data arc to the second across the gap.
   const positions=layers.track.geometry.attributes.position.array;
+  const distances=layers.track.geometry.attributes.pathDistance.array;
+  const seconds=layers.track.geometry.attributes.sampleSeconds.array;
+  let previousTime;
   for(let i=0;i<positions.length;i+=6) {
     const start=Math.atan2(positions[i+2],positions[i]), end=Math.atan2(positions[i+5],positions[i+3]);
     assert.ok(end<=Math.PI*.2+1e-6 || start>=Math.PI*.5-1e-6);
+    const j=i/3;
+    assert.ok(distances[j+1]>distances[j]);
+    assert.equal(distances[j],seconds[j]===previousTime?distances[j-1]:0);
+    previousTime=seconds[j+1];
   }
+  assert.equal(layers.trackUniforms.dashMode.value,0);
+  settings.trailStyle='dashed';run(1000);assert.equal(layers.trackUniforms.dashMode.value,2);
+  assert.equal(layers.trackUniforms.playhead.value,1);
+  settings.trailStyle='solid';run(1001);assert.equal(layers.trackUniforms.dashMode.value,1);
   run(60000);
   assert.equal(layers.point.visible,false);
   assert.equal(layers.ring.visible,false);

@@ -1,4 +1,5 @@
 import { groundObserver, passIntervals, siteSunAltitude } from './ground-observer.js';
+import { distinctStationWindows } from '../orbits/station-modules.js';
 import { nightBounds, nightDate, nightTargetRuns, observingNight, observingWindows } from './tonight-windows.js';
 
 const utc=t=>new Date(Math.round(t/1000)*1000).toISOString().slice(0,19).replace('T',' ');
@@ -136,7 +137,7 @@ export function bindTonight(panel,getContext,openPass) {
           await new Promise(resolve=>setTimeout(resolve,0));tick=performance.now();
         }
       }
-      rows.sort((a,b)=>a.start-b.start || b.elevation-a.elevation);
+      rows=distinctStationWindows(rows,selected).sort((a,b)=>a.start-b.start || b.elevation-a.elevation);
       displayRows();
       status.textContent=(rows.length?rows.length+' matching observing window'+(rows.length===1?'':'s'):'No matching observing windows')+
         ' · '+targets.length+' targets checked'+(missing?' · '+missing+' with missing or partial coverage':'')+
@@ -164,7 +165,7 @@ export function bindTonight(panel,getContext,openPass) {
   });
   el('stop').addEventListener('click',()=>{
     ++generation;activeSearch(false);
-    rows.sort((a,b)=>a.start-b.start || b.elevation-a.elevation);displayRows();
+    rows=distinctStationWindows(rows,getContext().selected).sort((a,b)=>a.start-b.start || b.elevation-a.elevation);displayRows();
     status.textContent='Search stopped · '+rows.length+' windows from completed targets.';
   });
   el('prev').addEventListener('click',()=>{page--;displayRows();});

@@ -4,7 +4,7 @@ import {checkedTrack, mergeTracks, readPackage, validateContext} from './package
 import {elementCategory, mergeRecord, parseTLEWithProgress, readTle} from '../orbits/tle-loader.js';
 
 const cislunar = 'https://exoplanet5.github.io/cislunar-eye/data/';
-const keeptrack = 'https://app.keeptrack.space/tle/tle.json';
+export const keepTrackCatalogURL = 'https://app.keeptrack.space/tle/tle.json';
 
 async function download(url, idleMs=30000) {
   const controller=new AbortController();
@@ -268,7 +268,7 @@ export async function loadLiveCatalog(backup, {assetBase, progress=()=>{},seed,o
     report('Supplement',Boolean(local));
   };
   const liveElementsDone=Promise.all([
-    elements('KeepTrack',0,attempt('KeepTrack',()=>liveElements(keeptrack))),
+    elements('KeepTrack',0,attempt('KeepTrack',()=>liveElements(keepTrackCatalogURL))),
     elements('Public OMM mirror',1,mirrorFeed),
     elements('CelesTrak',2,activeFeed),
   ]);

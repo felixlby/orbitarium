@@ -7,7 +7,7 @@ import { apply, sceneRotation } from '../frames.js';
 
 export function orbitCoverage(target, time) {
   const segment = target.track && segmentAt(target.track, time);
-  const sat = target.sat;
+  const sat = stationSolution(target.stationMember,time)?.target.sat || target.sat;
   let nearestMs = null;
   if (!segment) {
     for (const arc of target.track?.segments || []) {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {linkStationModules,stationSolution,stationMarkerDuplicates} from '../web/orbits/station-modules.js';
+import {linkStationModules,stationSolution,stationMarkerDuplicates,distinctStationWindows} from '../web/orbits/station-modules.js';
 import {RE_KM} from '../web/states.js';
 import {build} from 'esbuild';
 import {fileURLToPath} from 'node:url';
@@ -11,6 +11,18 @@ const {outputFiles}=await build({entryPoints:[root+'web/orbits/motion.js'],bundl
 const {OrbitMotion}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'));
 
 const now = Date.UTC(2026,11,4);
+
+test('only identical windows for the same docked station are consolidated',()=>{
+  const core=row(48274,now),module=row(53239,now),other=row(99999,now);
+  linkStationModules([module,other,core]);
+  const entry=(target,start)=>({target,start,peak:start+10000,stop:start+20000});
+  const current=entry(core,now),attached=entry(module,now),later=entry(module,now+6000000);
+  const independent=entry(other,now),approach=Date.UTC(2022,6,24,10);
+  const arrival=entry(module,approach),station=entry(core,approach);
+  const rows=[attached,current,independent,later,arrival,station];
+  assert.deepEqual(distinctStationWindows(rows,core.id),[current,independent,later,arrival,station]);
+  assert.deepEqual(distinctStationWindows(rows,module.id),[attached,independent,later,arrival,station]);
+});
 function row(id,epoch) {
   return {id:String(id),norad:id,sat:{satrec:{jdsatepoch:epoch/86400000+2440587.5}}};
 }

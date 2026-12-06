@@ -6,8 +6,8 @@ import { bindTonight } from './tonight.js';
 import { bindSites } from './observer-sites.js';
 import { bindPassChart } from './pass-chart.js';
 import { bindFlatMap } from './flat-map.js';
+import { bindGroundSkyView } from './ground-sky-view.js';
 import { trailSpan } from './orbit-settings.js';
-import { surfaceOverlayBlending } from '../atmosphere/pass.js';
 
 const utc=t=>new Date(t).toISOString().replace('T',' ').slice(0,19)+' UTC';
 const fmt=(n,unit='',d=1)=>Number.isFinite(n)?n.toFixed(d)+unit:'—';
@@ -23,17 +23,7 @@ export function earthSiteAt(view,event) {
   return geodeticSite(180*hit.uv.y-90,360*hit.uv.x-180);
 }
 
-function createPin() {
-  const canvas=document.createElement('canvas');canvas.width=canvas.height=32;
-  const ctx=canvas.getContext('2d');ctx.beginPath();ctx.arc(16,16,10,0,Math.PI*2);
-  ctx.fillStyle='#091621';ctx.fill();ctx.strokeStyle='#83d9ff';ctx.lineWidth=4;ctx.stroke();
-  ctx.beginPath();ctx.arc(16,16,2.5,0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill();
-  const map=new THREE.CanvasTexture(canvas);
-  const pin=new THREE.Sprite(new THREE.SpriteMaterial({map,depthTest:true,depthWrite:false,sizeAttenuation:false,transparent:true,...surfaceOverlayBlending}));
-  pin.scale.setScalar(.015);return pin;
-}
-
-export function bindObserver(root,getView,{openTonightPass,enterFlatMap}={}) {
+export function bindObserver(root,getView,{openTonightPass,enterFlatMap,jumpTime}={}) {
   const panel=root.querySelector('.orbit-inspector');
   const buttons=panel.querySelectorAll('[data-ground-layer]');
   for (const button of buttons) button.addEventListener('click',()=>{
@@ -43,10 +33,30 @@ export function bindObserver(root,getView,{openTonightPass,enterFlatMap}={}) {
   });
   const el=key=>panel.querySelector('[data-'+key+']');
   const diam=el('diameter'),albedo=el('albedo'),range=el('range'),phase=el('phase'),lit=el('lit');
-  const chart=bindPassChart(el('pass-chart'),()=>({diameterM:diam.valueAsNumber,albedo:albedo.valueAsNumber}));
+  const chart=bindPassChart(el('pass-chart'),()=>({diameterM:diam.valueAsNumber,albedo:albedo.valueAsNumber}),jumpTime);
   const copy=el('use-geometry');
-  let site,selected,catalog,observe,pin,latest,solarRange=AU_KM,lastSecond;
-  const updateFlatMap=bindFlatMap(root,getView,()=>site,()=>enterFlatMap?.());
+  let site,selected,catalog,observe,latest,solarRange=AU_KM,lastSecond;
+  const groundSky=bindGroundSkyView(root,getView,()=>({site,target:selected,catalog,observe}));
+  let beacons=[];
+  const observePanel=root.querySelector('[data-panel-view="observe"]');
+  const picker=observePanel.querySelector('[data-pick]'),pickHint=observePanel.querySelector('[data-pick-help]');
+  function setPicking(enabled) {
+    const view=getView();
+    const armed=Boolean(enabled && view && !observePanel.hidden);
+    if (armed) groundSky.closeForPick();
+    if (view) {view.pickingSite=armed;view.redraw=true;}
+    root.toggleAttribute('data-site-picker',armed);
+    picker.setAttribute('aria-pressed',String(armed));
+    picker.textContent=armed?'Cancel map pick':'Pick on Earth';
+    pickHint.hidden=!armed;
+  }
+  root.addEventListener('keydown',event=>{
+    if (event.key==='Escape' && getView()?.pickingSite) {
+      event.preventDefault();event.stopPropagation();setPicking(false);
+    }
+  },true);
+  window.addEventListener('hashchange',()=>setPicking(false));
+  const updateFlatMap=bindFlatMap(root,getView,()=>beacons,()=>enterFlatMap?.());
   const tonight=bindTonight(root.querySelector('[data-tonight-panel]'),()=>{
     const view=getView();
     return {catalog:view?.catalog,site,selected:view?.selected,time:view?.lastTime ?? view?.timeAt()};
@@ -64,16 +74,9 @@ export function bindObserver(root,getView,{openTonightPass,enterFlatMap}={}) {
     }
     el('mag').textContent='Estimated V · '+magText(fluxRatio(values[0],values[1],values[2],Math.cos(values[3]*Math.PI/180),values[4],solarRange));
   }
-  function placePin(view) {
-    if (!site || !view?.bodies) return;
-    if (!pin) pin=createPin();
-    if (pin.parent!==view.bodies.earth) view.bodies.earth.add(pin);
-    // Earth imagery is displayed on a sphere parameterized with geodetic latitude.
-    pin.position.set(site.up[0],site.up[2],-site.up[1]).multiplyScalar(1.0004);
-  }
   function update(force=false) {
     const view=getView();if (!view?.catalog) return;
-    updateFlatMap();
+    if (!view.groundSkyFrame) updateFlatMap();
     const target=view.catalog.byId.get(view.selected), time=view.lastTime ?? view.timeAt(), second=Math.floor(time/1000);
     const changed=selected!==target || catalog!==view.catalog;
     if (changed) {
@@ -81,8 +84,9 @@ export function bindObserver(root,getView,{openTonightPass,enterFlatMap}={}) {
       const d=diameterOf(target);diam.value=d??'';solarRange=AU_KM;
       el('diameter-source').textContent=d ? (target.diameterM?'Diameter from orbit catalog.':'Body diameter from '+dimensionSource.source+' · '+dimensionSource.retrieved)+
         (['25544','48274'].includes(String(target.norad))?' · module dimensions, assembled station may be much larger.':'') : 'No catalog diameter. Enter an estimate to model this object.';
-      calculate();placePin(view);
+      calculate();view.mapLayers.setSites(beacons);
     }
+    groundSky.sync();
     if (!force && !changed && second===lastSecond) return;
     lastSecond=second;
     tonight.refresh();
@@ -109,15 +113,16 @@ export function bindObserver(root,getView,{openTonightPass,enterFlatMap}={}) {
     }
     el('light').textContent=light;
   }
-  const sites=bindSites(root.querySelector('[data-observer-panel]'),value=>{
-    site=value;
+  const sites=bindSites(root.querySelector('[data-observer-panel]'),(value,markers)=>{
+    site=value;beacons=markers;
 
     tonight.refresh(true);
     const view=getView();
-    if (view) { view.pickingSite=false;view.projectAgain=view.redraw=true; }
+    setPicking(false);
+    if (view) { view.mapLayers.setSites(markers);view.projectAgain=view.redraw=true; }
     observe=site && selected ? groundObserver(catalog,selected,site):null;
-    placePin(view);update(true);
-  },()=>{const view=getView();if(view) view.pickingSite=true;});
+    update(true);
+  },()=>setPicking(!getView()?.pickingSite),el('inspector-site'),site=>getView()?.orbitSite(site));
   for (const field of [diam,albedo,range,phase,lit]) field.addEventListener('input',()=>{ calculate();update(true); });
   copy.addEventListener('click',()=>{
     if (!latest) return;
@@ -125,5 +130,8 @@ export function bindObserver(root,getView,{openTonightPass,enterFlatMap}={}) {
     solarRange=latest.sunRange;calculate();
   });
   calculate();
-  return {selectSite:sites.pick,setSkyStars:chart.setStars,getSite:()=>site,refreshTonight:()=>tonight.refresh(true),update};
+  return {pickFromMap(site) {if (getView()?.pickingSite && !observePanel.hidden) sites.pick(site);},
+    cancelPick:()=>setPicking(false),selectSiteMarker:sites.selectMarker,
+    setSkyStars(stars) {chart.setStars(stars);groundSky.setStars(stars);},
+    getSite:()=>site,refreshTonight:()=>tonight.refresh(true),update};
 }

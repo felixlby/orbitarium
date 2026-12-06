@@ -10,14 +10,14 @@ import { SatelliteHalos, haloExtent } from './satellite-halos.js';
 
 
 // Compress bright highlights so high display exposures still have usable range.
-const bodyExposure=0.75;
+export const bodyExposure=0.75;
 // Same unphased disk brightness used by the map markers. Keep the orbit
 // legible through eclipse, compressing the flux range from LEO to deep space.
 export function orbitLineStrength(flux) {
   return flux>0 ? .16+.84/(1+(4e-14/flux)**.24) : .16;
 }
 
-function reflectedLight(x,y,z,earth,sun) {
+export function reflectedLight(x,y,z,earth,sun) {
   const distanceSq=(sun.x-x)**2+(sun.y-y)**2+(sun.z-z)**2;
   const lit=sunlightFraction(x-earth.x,y-earth.y,z-earth.z,sun.x-earth.x,sun.y-earth.y,sun.z-earth.z);
   return assumedGeometricAlbedo*lit*(AU_KM/RE_KM)**2/distanceSq;
@@ -53,6 +53,80 @@ function occulted(eye, point, center, radius) {
   return u > 0 && (x-u*dx)**2 + (y-u*dy)**2 + (z-u*dz)**2 < radius*radius;
 }
 
+// Both map projections provide CSS-pixel coordinates to the same label renderer.
+export function rankMarkerLabels(markers) {
+  markers.labelOrder.length=0;
+  const {maxLabels,showTleLabels,minLabelSignal,labelSort}=markers.visibility;
+  if (maxLabels!==0) {
+    for (const i of markers.byNotability) {
+      if (Number.isFinite(markers.screen[2*i]) && (showTleLabels || !markers.rows[i].sat) &&
+          (!minLabelSignal || markers.signal[i]>=minLabelSignal)) markers.labelOrder.push(i);
+    }
+    if (labelSort==='brightness') markers.labelOrder.sort((a,b)=>markers.signal[b]-markers.signal[a]);
+    if (labelSort==='updated') markers.labelOrder.sort((a,b)=>markers.updated[b]-markers.updated[a]);
+  }
+}
+
+export function drawMarkerLabels(markers,ctx,width,height,selected,hovered) {
+  ctx.font = '11px "Segoe UI", sans-serif'; ctx.lineWidth = 3; ctx.strokeStyle = '#080e15';
+  markers.rects = [];
+  const bins=new Map(), stride=Math.ceil(width/96)+2;
+  const occupied=new Set(), names=new Set(), columns=Math.floor(width/104)+1;
+  const place = (t,x,y,radius,active) => {
+    if (!Number.isFinite(x)) return;
+    const cell=Math.floor(y/24)*columns+Math.floor(x/104);
+    if (!active && (occupied.has(cell) || names.has(t.name))) return;
+    let w=markers.widths.get(t.name);
+    if (w===undefined) { w=ctx.measureText(t.name).width; markers.widths.set(t.name,w); }
+    const left = Math.max(2,Math.min(width-w-3,x+radius+2)), right=left+w;
+    const first=Math.floor(left/96), last=Math.floor(right/96);
+    function clear(top) {
+      for (let row=Math.floor((top-4)/24);row<=Math.floor((top+18)/24);row++)
+        for (let col=Math.floor((left-8)/96);col<=Math.floor((right+8)/96);col++) {
+          const bin=bins.get(row*stride+col);
+          if (bin && bin.some(r=>left<r.right+8 && right>r.left-8 && top<r.bottom+4 && top+14>r.top-4)) return false;
+        }
+      return true;
+    }
+    const tops=(active ? [-14,5,-34,25,-54,45] : [-14]).map(d=>Math.max(2,Math.min(height-15,y+d)));
+    let top=tops.find(clear);
+    if (top===undefined) {
+      if (!active) return;
+      top=tops[0];
+    }
+    const rect={ id:t.id,left,right,top,bottom:top+14 };
+    occupied.add(cell); names.add(t.name);
+    markers.rects.push(rect);
+    for (let row=Math.floor(top/24);row<=Math.floor(rect.bottom/24);row++)
+      for (let col=first;col<=last;col++) {
+        const key=row*stride+col;
+        if (!bins.has(key)) bins.set(key,[]);
+        bins.get(key).push(rect);
+      }
+    ctx.save();
+    ctx.strokeStyle = t.color; ctx.lineWidth = active ? 1.5 : 1;
+    ctx.beginPath(); ctx.arc(x,y,radius,0,2*Math.PI); ctx.stroke();
+    if (active && top!==tops[0]) {
+      const angle=Math.atan2(top+7-y,left-x);
+      ctx.beginPath(); ctx.moveTo(x+radius*Math.cos(angle),y+radius*Math.sin(angle));
+      ctx.lineTo(left,top+7); ctx.stroke();
+    }
+    ctx.restore();
+    ctx.fillStyle = active ? '#fff' : t.color; ctx.strokeText(t.name,left,top+11); ctx.fillText(t.name,left,top+11);
+  };
+  const placeTarget=(i,active)=>place(markers.rows[i],markers.screen[2*i],markers.screen[2*i+1],
+    Math.max(active ? 5 : 3.5,markers.pixelDiameter.getX(i)/2+2),active);
+  const active = new Set([...markers.referenceIds,selected,hovered,...markers.trailIds].filter(Boolean));
+  for (const id of active) if (markers.index.has(id)) placeTarget(markers.index.get(id),true);
+  for (const {tag,x,y,radius} of markers.bodyLabels) place(tag,x,y,radius,true);
+  const limit=markers.visibility.maxLabels==='auto' ? Math.max(12,Math.min(48,Math.round(width/30))) :
+    markers.rects.length+(markers.visibility.maxLabels ?? Infinity);
+  for (const i of markers.labelOrder) {
+    if (markers.rects.length>=limit) break;
+    if (!active.has(markers.rows[i].id)) placeTarget(i,false);
+  }
+}
+
 // Screen coordinates are shared by picking and labels so a hidden point cannot be picked through the globe.
 export class MapMarkers {
   constructor(catalog, labels, visibility = defaultVisibility, pixelRatio = 1) {
@@ -68,6 +142,12 @@ export class MapMarkers {
     const ranks=this.rows.map(labelPriority);
     this.byNotability=this.rows.map((_,i)=>i).sort((a,b)=>ranks[a]-ranks[b] ||
       (this.rows[a].id<this.rows[b].id ? -1 : this.rows[a].id>this.rows[b].id ? 1 : 0));
+    // Keep notable objects and a sample spread across the catalogue visible even on fast seeks.
+    const stride=Math.max(1,Math.floor(this.rows.length/96));
+    const stations=this.byNotability.filter(i=>Number(this.rows[i].norad)===25544 || Number(this.rows[i].norad)===48274);
+    const ephemerides=this.byNotability.filter(i=>this.rows[i].track && !this.rows[i].sat).slice(0,192);
+    this.previewRows=[...new Set([...stations,...ephemerides,...this.byNotability.slice(0,48),
+      ...this.byNotability.filter((_,rank)=>rank%stride===0).slice(0,96)])];
     this.updated=this.rows.map(orbitUpdate);
     this.signal=new Float64Array(this.rows.length);
     this.diameters=Float32Array.from(this.rows,t=>diameterOf(t) ?? 0);
@@ -151,6 +231,22 @@ export class MapMarkers {
   update(time,motion,direction,rate) {
     return motion.update(time,this.positions,this.valid,direction,rate);
   }
+  preview(time,motion,snapshot,selected,following) {
+    this.valid.fill(0);
+    if (snapshot) motion.copyPartial(snapshot,time,this.positions,this.valid);
+    const indices=new Set([this.index.get(selected),this.index.get(following)]);
+    for (const ids of [this.referenceIds,this.trailIds]) {
+      for (const id of ids) {
+        if (indices.size>=128) break;
+        indices.add(this.index.get(id));
+      }
+    }
+    for (const i of this.previewRows) indices.add(i);
+    for (const i of indices) {
+      const row=this.rows[i];
+      if (row && !row.hidden && !this.valid[i]) this.valid[i]=+this.catalog.positionAt(row,time,this.positions,3*i);
+    }
+  }
   rotate(rotation) {
     for (let i=0; i<this.rows.length; i++) {
       if (this.valid[i]) apply(rotation,this.positions,this.positions,3*i,3*i);
@@ -208,7 +304,6 @@ export class MapMarkers {
     this.material.blendSrc=physical ? THREE.OneFactor : THREE.SrcAlphaFactor;
     this.material.depthWrite=!physical;
     this.mesh.renderOrder=physical ? 1 : 0;
-    this.labelOrder.length=0;
     const measureSignal=needsLabelSignal(this.visibility);
     for (let i=0; i<this.rows.length; i++) {
       if (!this.valid[i] || this.rows[i].hidden || (this.rows[i].stationMember && this.stationDuplicates.has(i))) continue;
@@ -270,15 +365,7 @@ export class MapMarkers {
       }
     }
     this.geometry.setDrawRange(0,count);
-    const {maxLabels,showTleLabels,minLabelSignal,labelSort}=this.visibility;
-    if (maxLabels!==0) {
-      for (const i of this.byNotability) {
-        if (Number.isFinite(this.screen[2*i]) && (showTleLabels || !this.rows[i].sat) &&
-            (!minLabelSignal || this.signal[i]>=minLabelSignal)) this.labelOrder.push(i);
-      }
-      if (labelSort==='brightness') this.labelOrder.sort((a,b)=>this.signal[b]-this.signal[a]);
-      if (labelSort==='updated') this.labelOrder.sort((a,b)=>this.updated[b]-this.updated[a]);
-    }
+    rankMarkerLabels(this);
     vertices.needsUpdate = this.order.needsUpdate = this.pixelDiameter.needsUpdate = true;
     if (physical) this.reflection.needsUpdate=true;
   }
@@ -288,63 +375,7 @@ export class MapMarkers {
       this.labels.width = Math.round(width*ratio); this.labels.height = Math.round(height*ratio);
     }
     ctx.setTransform(ratio,0,0,ratio,0,0); ctx.clearRect(0,0,width,height);
-    ctx.font = '11px "Segoe UI", sans-serif'; ctx.lineWidth = 3; ctx.strokeStyle = '#080e15';
-    this.rects = [];
-    const bins=new Map(), stride=Math.ceil(width/96)+2;
-    const occupied=new Set(), names=new Set(), columns=Math.floor(width/104)+1;
-    const place = (t,x,y,radius,active) => {
-      if (!Number.isFinite(x)) return;
-      const cell=Math.floor(y/24)*columns+Math.floor(x/104);
-      if (!active && (occupied.has(cell) || names.has(t.name))) return;
-      let w=this.widths.get(t.name);
-      if (w===undefined) { w=ctx.measureText(t.name).width; this.widths.set(t.name,w); }
-      const left = Math.max(2,Math.min(width-w-3,x+radius+2)), right=left+w;
-      const first=Math.floor(left/96), last=Math.floor(right/96);
-      function clear(top) {
-        for (let row=Math.floor((top-4)/24);row<=Math.floor((top+18)/24);row++)
-          for (let col=Math.floor((left-8)/96);col<=Math.floor((right+8)/96);col++) {
-            const bin=bins.get(row*stride+col);
-            if (bin && bin.some(r=>left<r.right+8 && right>r.left-8 && top<r.bottom+4 && top+14>r.top-4)) return false;
-          }
-        return true;
-      }
-      const tops=(active ? [-14,5,-34,25,-54,45] : [-14]).map(d=>Math.max(2,Math.min(height-15,y+d)));
-      let top=tops.find(clear);
-      if (top===undefined) {
-        if (!active) return;
-        top=tops[0];
-      }
-      const rect={ id:t.id,left,right,top,bottom:top+14 };
-      occupied.add(cell); names.add(t.name);
-      this.rects.push(rect);
-      for (let row=Math.floor(top/24);row<=Math.floor(rect.bottom/24);row++)
-        for (let col=first;col<=last;col++) {
-          const key=row*stride+col;
-          if (!bins.has(key)) bins.set(key,[]);
-          bins.get(key).push(rect);
-        }
-      ctx.save();
-      ctx.strokeStyle = t.color; ctx.lineWidth = active ? 1.5 : 1;
-      ctx.beginPath(); ctx.arc(x,y,radius,0,2*Math.PI); ctx.stroke();
-      if (active && top!==tops[0]) {
-        const angle=Math.atan2(top+7-y,left-x);
-        ctx.beginPath(); ctx.moveTo(x+radius*Math.cos(angle),y+radius*Math.sin(angle));
-        ctx.lineTo(left,top+7); ctx.stroke();
-      }
-      ctx.restore();
-      ctx.fillStyle = active ? '#fff' : t.color; ctx.strokeText(t.name,left,top+11); ctx.fillText(t.name,left,top+11);
-    };
-    const placeTarget=(i,active)=>place(this.rows[i],this.screen[2*i],this.screen[2*i+1],
-      Math.max(active ? 5 : 3.5,this.pixelDiameter.getX(i)/2+2),active);
-    const active = new Set([...this.referenceIds,selected,hovered,...this.trailIds].filter(Boolean));
-    for (const id of active) if (this.index.has(id)) placeTarget(this.index.get(id),true);
-    for (const {tag,x,y,radius} of this.bodyLabels) place(tag,x,y,radius,true);
-    const limit=this.visibility.maxLabels==='auto' ? Math.max(12,Math.min(48,Math.round(width/30))) :
-      this.rects.length+(this.visibility.maxLabels ?? Infinity);
-    for (const i of this.labelOrder) {
-      if (this.rects.length>=limit) break;
-      if (!active.has(this.rows[i].id)) placeTarget(i,false);
-    }
+    drawMarkerLabels(this,ctx,width,height,selected,hovered);
   }
   pick(x,y) {
     const label = this.rects.find(r => r.id!==bodyTags.earth.id && r.left<=x && x<=r.right && r.top<=y && y<=r.bottom);

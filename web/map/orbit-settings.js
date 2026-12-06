@@ -3,6 +3,10 @@ import { stationSolution } from '../orbits/station-modules.js';
 export const defaultOrbitSettings = Object.freeze({
   timelineDays:7, scrubGain:0.25, trailStyle:'forecast', trailWindow:'auto', pastHours:6, futureHours:6
 });
+export const trailDashPx=6,trailGapPx=4;
+export function isDashedTrail(style,future) {
+  return style==='dashed' || (style==='forecast' && future);
+}
 
 export function changeOrbitSettings(current, update) {
   const next={...current,...update};

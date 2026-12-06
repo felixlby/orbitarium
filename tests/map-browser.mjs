@@ -101,6 +101,10 @@ try {
       return arc.call(this,x,y,r,...rest);
     };
     window.mapLabels = {}; window.mapCenters = {}; window.mapLines = 0; window.mapBatches = 0; window.mapPoints = 0;
+    window.nonSiteLabels=()=>{
+      const sites=new Set(Array.from(document.querySelector('[data-saved-sites]')?.options ?? [],o=>o.value));
+      return Object.keys(window.mapLabels).filter(name=>!sites.has(name) && name!=='Observer');
+    };
     canvas.clearRect = function(...args){ if (this.canvas.id==='labels') {window.mapLabels={}; window.mapRings=[]; window.mapLines=0; window.mapBatches=0;} return clear.apply(this,args); };
     canvas.fillText = function(name,x,y,...rest){
       if (this.canvas.classList.contains('orbit-year-axis')) (window.axisTicks ||= {})[name]=x;
@@ -114,6 +118,15 @@ try {
       const draw = gl[method];
       gl[method] = function(mode,...args){
       if (mode===this.TRIANGLES && args[0]===128*63*6) window.earthDraws++;
+      if (window.captureSitePose && mode===this.TRIANGLES && [128*63*6,24*15*6].includes(args[0])) {
+        const program=this.getParameter(this.CURRENT_PROGRAM);
+        const mv=this.getUniformLocation(program,'modelViewMatrix'),diffuse=this.getUniformLocation(program,'diffuse');
+        if (mv && diffuse) {
+          const matrix=Array.from(this.getUniform(program,mv));
+          if (args[0]===128*63*6) window.sitePose={earth:matrix,models:[]};
+          else window.sitePose?.models.push(matrix);
+        }
+      }
       if (mode === this.LINE_STRIP || mode === this.LINE_LOOP) window.mapLines++;
       if (mode === this.LINES) window.mapBatches++;
       if (mode === this.POINTS) {
@@ -183,7 +196,7 @@ try {
   await page.reload(); await ready();
   assert.equal(await page.evaluate(()=>window.Orbitarium.getSatelliteVisibility().mode),'marker');
   await page.evaluate(()=>window.Orbitarium.setSatelliteVisibility({maxLabels:0}));
-  await page.waitForFunction(()=>Object.keys(window.mapLabels).every(n=>['Earth','Moon'].includes(n)));
+  await page.waitForFunction(()=>window.nonSiteLabels().every(n=>['Earth','Moon'].includes(n)));
   await page.evaluate(()=>window.Orbitarium.setSatelliteVisibility({maxLabels:100,minLabelSignal:0,labelSort:'updated'}));
   await toggleReferences();
   const reference=key=>page.locator('#references input[value="'+key+'"]');
@@ -290,7 +303,7 @@ try {
   assert.deepEqual(await page.locator('select[name="mode"] option').evaluateAll(opts=>opts.map(o=>o.value)),['physical','marker']);
   assert.equal(await page.evaluate(()=>window.Orbitarium.setSatelliteVisibility({haloBrightness:2}).haloBrightness),2);
   await page.evaluate(()=>window.Orbitarium.setSatelliteVisibility({showTleLabels:false}));
-  await page.waitForFunction(()=>Object.keys(window.mapLabels).every(n=>n.startsWith('probe-') || n.endsWith('-limb-test')));
+  await page.waitForFunction(()=>window.nonSiteLabels().every(n=>n.startsWith('probe-') || n.endsWith('-limb-test')));
   await page.evaluate(()=>window.Orbitarium.setSatelliteVisibility({showTleLabels:true}));
   await page.waitForFunction(()=>window.mapLabels['probe-sscweb']);
   async function point(name) {
@@ -319,7 +332,7 @@ try {
     // new worker frame can clear both while Playwright reads the next result.
     if (!window.mapLabels[n] || !window.mapRings.includes(selected) ||
         Math.hypot(selected.x-canvas.clientWidth/2,selected.y-canvas.clientHeight/2)>=2) return null;
-    return {count:window.mapRings.length,labels:Object.keys(window.mapLabels).length,selected};
+    return {count:window.mapRings.length,labels:window.nonSiteLabels().length,selected};
   },sat,{timeout:4000})).jsonValue();
   assert.ok(rings.count>=rings.labels && rings.selected.r>=5,'labels and focused satellite carry rings');
   assert.equal(rings.selected.color,catalog.regimes.find(r=>r.key===rows.find(r=>r.name===sat).regime)?.color.toLowerCase() ?? catalog.regimes.find(r=>r.key==='OTHER').color.toLowerCase());
@@ -516,25 +529,202 @@ try {
   assert.equal(await page.evaluate(()=>window.Orbitarium.getSatelliteVisibility().mode),'physical');
   assert.match(await page.locator('[data-provenance]').textContent(),/Static package/);
 
+  await page.evaluate(()=>{window.captureSitePose=true;});
+  await button('Pause').click();
+  await slider.fill(String(t/1000));
+  const siteForm=()=>page.evaluate(()=>['site-name','lat','lon','altitude','height-datum']
+    .map(key=>document.querySelector('[data-'+key+']').value));
+  const priorSite=await siteForm();
+  await page.waitForFunction(epoch=>window.sitePose && Date.parse(document.querySelector('[data-clock]').dateTime)===epoch,t);
+  const beforePick=await page.evaluate(async()=>{
+    await new Promise(requestAnimationFrame);return window.sitePose.earth;
+  });
+  const summitModel=[550,400];
+  await page.mouse.click(525,435);
+  assert.deepEqual(await siteForm(),priorSite,'ordinary ground clicks leave the saved observer intact');
   await button('Observe').click();
+  await page.mouse.click(525,420);
+  assert.deepEqual(await siteForm(),priorSite,'opening Observe alone does not arm coordinate picking');
   await button('Pick on Earth').click();
-  await page.mouse.click(550,400);
+  const pickControl=page.locator('[data-observer-panel] [data-pick]');
+  assert.equal(await pickControl.getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('#map').evaluate(node=>getComputedStyle(node).cursor),'crosshair');
+  await page.mouse.click(465,120);
+  assert.deepEqual(await siteForm(),priorSite,'an empty-sky miss does not commit coordinates');
+  assert.equal(await pickControl.getAttribute('aria-pressed'),'true');
+  await page.mouse.click(...summitModel);
   await page.waitForFunction(()=>document.querySelector('[data-site]').textContent.includes('EGM96'));
+  const pickedSite=await siteForm();
+  assert.notDeepEqual(pickedSite.slice(1,3),priorSite.slice(1,3));
+  const afterPick=await page.evaluate(async()=>{
+    await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);
+    return window.sitePose.earth;
+  });
+  assert.ok(afterPick.every((v,i)=>Math.abs(v-beforePick[i])<.0001),'picking coordinates preserves the globe camera');
+  assert.equal(await pickControl.getAttribute('aria-pressed'),'false');
+  await page.mouse.click(525,435);
+  assert.deepEqual(await siteForm(),pickedSite,'successful coordinate picking automatically disarms');
+  await button('Pick on Earth').click();
+  await page.keyboard.press('Escape');
+  assert.equal(await pickControl.getAttribute('aria-pressed'),'false');
+  await page.mouse.click(530,430);
+  assert.deepEqual(await siteForm(),pickedSite,'Escape cancels the armed pick before a ground click');
   assert.equal(await page.locator('[data-observer-panel] [data-angles]').count(),0);
   const coordinates=await page.locator('[data-lat]').inputValue();
+  const summitLongitude=await page.locator('[data-lon]').inputValue();
   await page.locator('[data-site-name]').fill('Summit');
   await page.locator('[data-altitude]').fill('1680');
+  await page.locator('[data-height-datum]').selectOption('ellipsoid');
   await button('Save named site').click();
   await page.locator('[data-site-name]').fill('Southern site');
   await page.locator('[data-lat]').fill('-75');
   await page.locator('[data-altitude]').fill('12');
+  await page.locator('[data-height-datum]').selectOption('msl');
   await button('Save named site').click();
   await page.reload(); await ready();
+  await button('Pause').click();
+  await slider.fill(String(t/1000));
   await button('Observe').click();
   assert.equal(await page.locator('[data-saved-sites]').inputValue(),'Southern site');
-  await page.locator('[data-saved-sites]').selectOption('Summit');
-  assert.equal(await page.locator('[data-lat]').inputValue(),coordinates);
-  assert.equal(await page.locator('[data-altitude]').inputValue(),'1680');
+  async function checkSummit() {
+    await page.waitForFunction(()=>document.querySelector('[data-saved-sites]').value==='Summit');
+    assert.equal(await page.locator('[data-lat]').inputValue(),coordinates);
+    assert.equal(await page.locator('[data-lon]').inputValue(),summitLongitude);
+    assert.equal(await page.locator('[data-altitude]').inputValue(),'1680');
+    assert.equal(await page.locator('[data-height-datum]').inputValue(),'ellipsoid');
+  }
+  async function clickGlobeName(name,double=false) {
+    const coords=await (await page.waitForFunction(n=>{
+      const p=window.mapLabels[n];
+      return p && document.elementFromPoint(...p)?.id==='map' ? p : null;
+    },name)).jsonValue();
+    if (double) await page.mouse.dblclick(...coords);else await page.mouse.click(...coords);
+  }
+  // Read the camera-space positions from actual globe and sphere draw calls.
+  // A centred station lies on the optical axis; its geocentre lies directly
+  // below it in camera coordinates even while orbiting at an oblique angle.
+  async function centeredSite(name) {
+    const sample=await (await page.waitForFunction(n=>{
+      const canvas=document.querySelector('#map'),p=window.mapLabels[n],frame=window.sitePose;
+      if (!p || !frame || Math.abs(p[0]-canvas.clientWidth/2)>140 || Math.abs(p[1]-canvas.clientHeight/2)>40) return null;
+      const focal=canvas.clientHeight/(2*Math.tan(Math.PI/9));
+      const onAxis=frame.models.some(m=>m[14]<0 && focal*Math.hypot(m[12],m[13])/-m[14]<2);
+      return onAxis && frame.earth[13]<-.04 && Math.abs(frame.earth[12])<.006 ? frame.earth : null;
+    },name)).jsonValue();
+    return sample;
+  }
+  async function earthOverview() {
+    await page.waitForFunction(()=>window.sitePose && Math.hypot(...window.sitePose.earth.slice(12,14))<.02);
+  }
+  async function leaveOrbitOn(surface) {
+    const pt=await page.evaluate(wantGround=>{
+      const canvas=document.querySelector('#map'),width=canvas.clientWidth,height=canvas.clientHeight;
+      const eye=window.sitePose.earth.slice(12,15),f=height/(2*Math.tan(Math.PI/9));
+      for (let y=100;y<height-110;y+=27) for (let x=140;x<width-80;x+=31) {
+        if (document.elementFromPoint(x,y)!==canvas) continue;
+        if (Object.values(window.mapLabels).some(([lx,ly])=>Math.abs(y-ly)<19 && x>lx-20 && x<lx+120)) continue;
+        if (window.mapRings.some(p=>p.r<40 && Math.hypot(p.x-x,p.y-y)<p.r+12)) continue;
+        const vx=(x-width/2)/f,vy=(height/2-y)/f,length=Math.hypot(vx,vy,1);
+        const along=(eye[0]*vx+eye[1]*vy-eye[2])/length,miss=Math.hypot(...eye)**2-along**2;
+        // Leave a margin at the globe's limb and clear all station and target labels.
+        if (along>0 && (wantGround?miss<.75:miss>1.4)) return [x,y];
+      }
+      return null;
+    },surface);
+    assert.ok(pt,'unobstructed '+(surface?'ground':'sky')+' point available');
+    await page.mouse.click(...pt);
+    await earthOverview();
+    await checkSummit();
+    assert.equal(await page.locator('#map').getAttribute('aria-label'),'Orbit map · probe-horizons');
+  }
+  await page.evaluate(()=>{window.captureSitePose=true;});
+  await button('Observe').click();
+  await clickGlobeName('Summit');
+  await checkSummit();
+  await centeredSite('Summit');
+  await clickGlobeName('probe-horizons');
+  assert.equal(await page.locator('#map').getAttribute('aria-label'),'Orbit map · probe-horizons');
+  await checkSummit();
+  assert.match(await page.locator('[data-observing-site]').textContent(),/Summit.*1680 m WGS84/);
+  const beforeTurn=await centeredSite('Summit');
+  await page.mouse.move(485,438);await page.mouse.down();
+  await page.mouse.move(550,465,{steps:12});await page.mouse.up();
+  await page.waitForFunction(prev=>Math.hypot(...[0,1,2,4,5,6].map(i=>window.sitePose.earth[i]-prev[i]))>.05,beforeTurn);
+  await centeredSite('Summit');
+  await clickGlobeName('Summit',true);
+  await page.waitForTimeout(900); // A stale double-click target would complete its 780 ms flight.
+  await centeredSite('Summit');
+  assert.equal(await page.locator('#map').getAttribute('aria-label'),'Orbit map · probe-horizons');
+  await leaveOrbitOn(true);
+  await button('Observe').click();
+  await page.locator('[data-saved-sites]').selectOption('Southern site');
+  await centeredSite('Southern site');
+  assert.equal(await page.locator('[data-height-datum]').inputValue(),'msl');
+  assert.equal(await page.locator('[data-altitude]').inputValue(),'12');
+  assert.equal(await page.locator('#map').getAttribute('aria-label'),'Orbit map · probe-horizons');
+  await button('Observe').click();
+  await page.locator('#map').focus();
+  await page.keyboard.press('Escape');
+  await earthOverview();
+  assert.equal(await page.locator('#map').getAttribute('aria-label'),'Orbit map · probe-horizons');
+  await page.reload();await ready();
+  await button('Pause').click();await slider.fill(String(t/1000));
+  await page.evaluate(()=>{window.captureSitePose=true;});
+  if (await targetsPanel.getAttribute('aria-expanded')==='true') await targetsPanel.click();
+  await clickGlobeName('probe-horizons');
+  assert.equal(await page.locator('[data-saved-sites]').inputValue(),'Southern site');
+  await page.mouse.click(...summitModel);
+  await checkSummit();
+  await centeredSite('Summit');
+  assert.equal(await page.locator('#map').getAttribute('aria-label'),'Orbit map · probe-horizons');
+  await leaveOrbitOn(false);
+  await page.evaluate(()=>{window.captureSitePose=false;});
+  const groundSky=page.locator('[data-ground-sky-view]'),groundCanvas=page.locator('[data-ground-sky-canvas]');
+  const openSky=page.locator('[data-open-ground-sky]'),skyStatus=page.locator('[data-ground-sky-status]');
+  async function enterGroundSky() {
+    await openSky.click();
+    await groundSky.waitFor({state:'visible'});
+  }
+  async function skyTime(epoch) {
+    await page.waitForFunction(time=>Math.abs(Date.parse(document.querySelector('[data-ground-sky-canvas]').dataset.skyUtc)-time)<1000,epoch);
+    assert.match(await skyStatus.textContent(),/UTC/);
+  }
+  async function checkSkyExit(id) {
+    await groundSky.waitFor({state:'hidden'});
+    await checkSummit();
+    assert.equal(await page.locator('#map').getAttribute('aria-label'),'Orbit map · '+id);
+  }
+  const mapBox=await page.locator('#map').boundingBox();
+  await enterGroundSky();await skyTime(t);
+  assert.match(await groundSky.textContent(),/Summit.*probe-horizons/);
+  assert.match(await skyStatus.textContent(),/Az [\d.]+° · El [\d.]+° · [\d,]+ km/);
+  const viewBox=await groundCanvas.boundingBox();
+  assert.ok(viewBox.width>=mapBox.width-1 && viewBox.height>=mapBox.height-1,'first-person sky fills the globe viewport');
+  const firstSkyFrame=await groundCanvas.evaluate(canvas=>canvas.toDataURL());
+  const future=t+20*60000;
+  await slider.fill(String(future/1000));await skyTime(future);
+  assert.notEqual(await groundCanvas.evaluate(canvas=>canvas.toDataURL()),firstSkyFrame,'seeking redraws the actual sky canvas');
+  await button('Play forward').click();
+  await page.waitForFunction(from=>Date.parse(document.querySelector('[data-ground-sky-canvas]').dataset.skyUtc)>from+1000,future);
+  await button('Pause').click();
+  const blankSky=await groundCanvas.evaluate(canvas=>{
+    const box=canvas.getBoundingClientRect();
+    for (const fraction of [.18,.3,.43]) {
+      const x=box.x+box.width*fraction,y=box.y+.28*box.height;
+      if (document.elementFromPoint(x,y)===canvas) return [x,y];
+    }
+  });
+  assert.ok(blankSky,'clear sky receives pointer input');
+  await page.mouse.click(...blankSky);await checkSkyExit('probe-horizons');
+  await enterGroundSky();await page.keyboard.press('Escape');await checkSkyExit('probe-horizons');
+  await slider.fill(String(t/1000));
+  await targetsPanel.click();await search.fill('far-limb-test');
+  await page.locator('.orbit-target-button').filter({hasText:'far-limb-test'}).click();
+  await page.waitForFunction(()=>document.querySelector('[data-angles]').textContent.includes('below horizon'));
+  await enterGroundSky();await skyTime(t);
+  assert.match(await skyStatus.textContent(),/below (the )?horizon/i);
+  await page.locator('[data-exit-ground-sky]').click();await checkSkyExit('far-limb-test');
+  if (await targetsPanel.getAttribute('aria-expanded')==='true') await targetsPanel.click();
   await targetsPanel.click(); await search.fill('probe-request'); await requestRow.click();
   await page.waitForFunction(()=>document.querySelector('[data-angles]').textContent.includes('Az '));
   assert.match(await page.locator('[data-observing-site]').textContent(),/Summit.*1680 m/);
@@ -607,6 +797,18 @@ try {
   const shaderTest = await build({entryPoints:[path.join(root,'tests/support/depth-scene.js')],bundle:true,write:false,
     format:'iife',globalName:'sceneTest',alias:{three:path.join(root,'web/vendor/three/three.module.min.js')}});
   await page.addScriptTag({content:shaderTest.outputFiles[0].text});
+  const chartReference=await page.evaluate(()=>window.sceneTest.probePassChartReference());
+  for (const sample of Object.values(chartReference)) {
+    assert.ok(Math.abs(sample.reference-sample.playhead)<1,'chart field uses the chosen map/window epoch');
+    assert.ok(sample.sky.includes('Sky reference') && sample.sky.includes('Sun '+sample.sun));
+    assert.ok(sample.light.includes('Sun altitude '+sample.sun) && sample.light.includes('Sunlit '+sample.lit));
+    assert.match(sample.summary,/maximum 70\.0°/i,'geometric maximum remains on the full pass');
+  }
+  assert.ok(chartReference.start.stars<chartReference.peak.stars);
+  assert.match(chartReference.peak.light,/No reflected sunlight/);
+  assert.match(chartReference.tonight.light,/Estimated V/);
+  assert.ok(chartReference.visible.reference<chartReference.peak.reference && chartReference.tonight.reference<chartReference.peak.reference);
+  assert.equal(chartReference.tonight.reference,58000);
   const priorities=await page.evaluate(()=>window.sceneTest.probeLabelPriority());
   assert.deepEqual(priorities,['dark','famous','a-old','far','a'].map(id=>[[id],[id]]));
   assert.deepEqual(await page.evaluate(()=>window.sceneTest.probeSparseLabels()),[40,60,12,0]);
@@ -655,6 +857,39 @@ try {
   assert.ok(unresolvedPower[1]>0 && Math.abs(unresolvedPower[0]/unresolvedPower[1]-4)<.45,
     'doubling unresolved range quarters collected flux: '+unresolvedPower);
   const surfaces=await page.evaluate(()=>window.sceneTest.probeNightSurface());
+  const beacons=await page.evaluate(()=>window.sceneTest.probeSiteBeacons());
+  for (const sample of [beacons.close,beacons.saved,beacons.far,beacons.east,beacons.north]) {
+    assert.equal(sample.meshes.length,1,'each site has one sphere attached to the rotating Earth');
+    const [mesh]=sample.meshes;
+    assert.equal(mesh.geometry,'SphereGeometry');assert.equal(mesh.map,false);assert.equal(mesh.depthTest,true);
+    assert.ok(mesh.centerRadius-mesh.radius<1 && mesh.centerRadius+mesh.radius>1,'the surface cuts through the sphere');
+    assert.ok(mesh.radius>0 && mesh.radius<=.018001,'world-space diameter stays bounded at a distance');
+    assert.deepEqual(sample.labels,['Test site']);
+  }
+  assert.ok(beacons.close.width>=7 && beacons.close.width<=12,'close-up active station is about five CSS pixels in radius');
+  assert.ok(beacons.saved.width>=6 && beacons.saved.width<=beacons.close.width,'saved stations use compact spheres');
+  assert.ok(beacons.far.width<beacons.close.width/2 && beacons.far.count>0,'the capped sphere shrinks with distance');
+  assert.ok(Math.abs(beacons.close.x-beacons.center)<1 && Math.abs(beacons.close.y-beacons.center)<1);
+  assert.ok(beacons.east.x>beacons.center+20 && Math.abs(beacons.east.y-beacons.center)<1);
+  assert.ok(beacons.north.y<beacons.center-20 && Math.abs(beacons.north.x-beacons.center)<1,
+    'Earth rotation carries the rendered site from east to north');
+  for (const sample of [beacons.back,beacons.behindMoon]) {
+    assert.equal(sample.count,0,'the intervening solid body hides the WebGL station');
+    assert.deepEqual(sample.labels,[],'the occulted station name disappears');
+  }
+  assert.deepEqual(beacons.flat,beacons.zoomed,'the map dot remains anchored and readable at different zoom levels');
+  const [r,g,b,alpha]=beacons.flat[12];
+  assert.deepEqual([r,g,b,alpha],[255,153,51,255],'the center retains the assigned station color');
+  const solid=beacons.flat.slice(10,15);
+  assert.ok(solid.every(pixel=>pixel[0]===r && pixel[1]===g && pixel[2]===b && pixel[3]===255),
+    'the 2D symbol is a filled colored dot');
+  assert.ok(beacons.flat.slice(0,4).concat(beacons.flat.slice(-4)).every(pixel=>pixel[3]===0),'the map dot has no halo');
+  const siteAir=beacons.illumination;
+  assert.ok(siteAir.day.skirt>1 && siteAir.night.skirt>2*siteAir.day.skirt,
+    'outside the unchanged station sphere, local air brightens more on the night side: '+JSON.stringify(siteAir));
+  assert.equal(siteAir.day.exterior,0);assert.equal(siteAir.night.exterior,0);
+  assert.equal(siteAir.back.any,0,'the solid Earth occludes all station air');
+  assert.equal(siteAir.moon.any,0,'foreground lunar depth occludes all station air');
   assert.ok(surfaces.snow.displayed>surfaces.sea.displayed+4 && Math.abs(surfaces.snow.mask-surfaces.sea.mask)<2 &&
     surfaces.day.mask>20 && surfaces.city.mask>20,'night ice, sea, direct sunlight and city emission: '+JSON.stringify(surfaces));
   assert.ok(firstLight.halo[0]>beforeRise.halo[0]+3 && firstLight.halo[0]<grazing.halo[0],

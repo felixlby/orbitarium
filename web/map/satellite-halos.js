@@ -4,6 +4,11 @@ import * as THREE from 'three';
 // Draw all projected spheres in one pass. The small pixel filter preserves
 // the integrated glow when the sphere is smaller than a screen pixel.
 export const haloExtent = 8; // projected standard deviations
+const coreWeight=.94, coreFalloff=.27, wingFalloff=.09;
+export function haloProfile(r2) {
+  const t=Math.max(0,Math.min(1,(r2-36)/28));
+  return (coreWeight*Math.exp(-coreFalloff*r2)+(1-coreWeight)*Math.exp(-wingFalloff*r2))*(1-t*t*(3-2*t));
+}
 
 export class SatelliteHalos extends THREE.Mesh {
   constructor(capacity) {
@@ -45,7 +50,7 @@ export class SatelliteHalos extends THREE.Mesh {
           float r2=dot(radial,radial);
           if (r2>=${(haloExtent**2).toFixed(1)}) discard;
           #include <logdepthbuf_fragment>
-          float profile=0.94*exp(-0.27*r2)+0.06*exp(-0.09*r2);
+          float profile=${coreWeight}*exp(-${coreFalloff}*r2)+${(1-coreWeight).toFixed(2)}*exp(-${wingFalloff}*r2);
           float glow=sqrt(peak)*profile*(1.0-smoothstep(36.0,64.0,r2));
           gl_FragColor=vec4(vec3(glow),1.0);
           #include <colorspace_fragment>

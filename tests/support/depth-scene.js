@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { MapMarkers } from '../../web/map/markers.js';
 import { AtmospherePass } from '../../web/atmosphere/pass.js';
 import { photosphere } from '../../web/map/photosphere.js';
+import { MapLayers } from '../../web/map/map-layers.js';
+import { drawSiteBeacon } from '../../web/map/site-beacon.js';
 import { au } from '../../web/solar.js';
 
 export function probeLabelPriority(settingsCheck=false) {
@@ -327,6 +329,97 @@ export function probeNightSurface() {
   return {snow,sea,day,daySea,city};
 }
 
+export function probeSiteBeacons() {
+  const size=257,center=(size-1)/2;
+  const renderer=new THREE.WebGLRenderer({logarithmicDepthBuffer:true});
+  renderer.setSize(size,size,false);
+  const output=new THREE.WebGLRenderTarget(size,size);
+  renderer.setRenderTarget(output);
+  const labelsCanvas=document.createElement('canvas');
+  labelsCanvas.width=labelsCanvas.height=size;
+  const labels=[],ctx=labelsCanvas.getContext('2d',{willReadFrequently:true});
+  const fillText=ctx.fillText.bind(ctx);
+  ctx.fillText=(name,...args)=>{labels.push(name);fillText(name,...args);};
+  const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(38,1,.0001,100);
+  const earth=new THREE.Mesh(new THREE.SphereGeometry(1,128,64),new THREE.MeshBasicMaterial({color:0x151515}));
+  const moon=new THREE.Mesh(new THREE.SphereGeometry(.27,48,24),new THREE.MeshBasicMaterial({color:0x333333}));
+  moon.position.x=10;scene.add(earth,moon,new THREE.AmbientLight(0xffffff,1.5));
+  const bodies={earth,moon,moonRadius:.27}, layers=new MapLayers({fromFrame:new THREE.Matrix3()});
+  layers.attachEarth(earth);
+  const orange='#ff9933',pixels=new Uint8Array(size*size*4);
+  function globe(distance,lon,rotation=0,active=true) {
+    camera.position.z=distance;camera.updateMatrixWorld();
+    earth.rotation.z=rotation;scene.updateMatrixWorld(true);
+    layers.setSites([{lat:0,lon,name:'Test site',color:orange,active}]);
+    labels.length=0;ctx.clearRect(0,0,size,size);
+    layers.drawLabels(labelsCanvas,camera,bodies,size,size);
+    renderer.render(scene,camera);
+    renderer.readRenderTargetPixels(output,0,0,size,size,pixels);
+    let count=0,xSum=0,ySum=0,xMin=size,xMax=-1;
+    for (let i=0;i<pixels.length;i+=4) {
+      if (pixels[i]<30 || pixels[i]<1.2*pixels[i+1] || pixels[i+1]<1.2*pixels[i+2]) continue;
+      const x=i/4%size,y=size-1-Math.floor(i/4/size);
+      count++;xSum+=x;ySum+=y;xMin=Math.min(xMin,x);xMax=Math.max(xMax,x);
+    }
+    const meshes=[];
+    earth.traverse(object=>{
+      if (object===earth || !object.isMesh) return;
+      const geometry=object.geometry;
+      geometry.computeBoundingSphere();
+      const sphere=geometry.boundingSphere.clone().applyMatrix4(object.matrixWorld);
+      meshes.push({geometry:geometry.type,map:!!object.material.map,depthTest:object.material.depthTest,
+        centerRadius:sphere.center.distanceTo(earth.position),radius:sphere.radius});
+    });
+    return {count,width:count?xMax-xMin+1:0,x:count?xSum/count:null,y:count?ySum/count:null,meshes,labels:[...labels]};
+  }
+  function flat(scale) {
+    ctx.clearRect(0,0,size,size);ctx.save();ctx.scale(scale,scale);
+    drawSiteBeacon(ctx,(center+.5)/scale,(center+.5)/scale,1/scale,orange,true);
+    ctx.restore();
+    const data=ctx.getImageData(center-12,center,25,1).data;
+    return Array.from({length:25},(_,i)=>Array.from(data.slice(4*i,4*i+4)));
+  }
+  const close=globe(1.25,-90),saved=globe(1.25,-90,0,false),far=globe(7,-90);
+  const east=globe(2,-80),north=globe(2,-80,Math.PI/2),back=globe(2,90);
+  moon.position.set(0,0,1.65);
+  const behindMoon=globe(2,-90),dot=flat(1),zoomed=flat(32);
+  renderer.autoClear=false;
+  const pass=new AtmospherePass(renderer),light=new THREE.DirectionalLight(0xffffff,1);
+  bodies.light=light;scene.add(light,light.target);
+  const gl=renderer.getContext(),side=49;
+  function air(lon,sunZ,hideBehindMoon=false) {
+    camera.position.z=2;camera.updateMatrixWorld();
+    moon.position.set(hideBehindMoon?0:10,0,hideBehindMoon?1.65:0);
+    light.position.z=sunZ;
+    layers.setSites([{lat:0,lon,color:orange,active:true}]);
+    layers.drawLabels(labelsCanvas,camera,bodies,size,size);
+    function sample(enabled) {
+      pass.drawCached(renderer,camera,bodies,!enabled,()=>{renderer.clear();renderer.render(scene,camera);});
+      if (enabled) layers.drawSiteAir(renderer,camera,bodies,pass.cache);
+      pass.present(renderer);
+      const rgba=new Uint8Array(side*side*4);
+      gl.readPixels(center-(side>>1),center-(side>>1),side,side,gl.RGBA,gl.UNSIGNED_BYTE,rgba);
+      return rgba;
+    }
+    const off=sample(false),on=sample(true);
+    let skirt=0,ringPixels=0,exterior=0,any=0;
+    for (let y=0;y<side;y++) for (let x=0;x<side;x++) {
+      const i=4*(y*side+x),r=Math.hypot(x-(side>>1),y-(side>>1));
+      const delta=on[i]-off[i];
+      any=Math.max(any,Math.abs(delta),Math.abs(on[i+1]-off[i+1]),Math.abs(on[i+2]-off[i+2]));
+      if (r>=7 && r<=9) {skirt+=delta;ringPixels++;}
+      if (r>23) exterior=Math.max(exterior,Math.abs(delta));
+    }
+    return {skirt:skirt/ringPixels,exterior,any};
+  }
+  const illumination={night:air(-90,-10),day:air(-90,10),back:air(90,-10),moon:air(-90,-10,true)};
+  pass.dispose();
+  layers.setSites([]);
+  earth.geometry.dispose();earth.material.dispose();moon.geometry.dispose();moon.material.dispose();
+  output.dispose();renderer.dispose();
+  return {center,close,saved,far,east,north,back,behindMoon,flat:dot,zoomed,illumination};
+}
+
 export function probeSolarDisk() {
   const size=256, renderer=new THREE.WebGLRenderer({logarithmicDepthBuffer:true});
   const output=new THREE.WebGLRenderTarget(size,size);
@@ -422,3 +515,4 @@ export function probeCatalogStars() {
     larger:sample(x,0,2),dimmer:sample(x,0,1,0.5),off:sample(x,0,1,0),background:sample(x,0,1,0,1)};
   target.dispose();renderer.dispose();return result;
 }
+export {probePassChartReference} from './pass-chart-reference.js';

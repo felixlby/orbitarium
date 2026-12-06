@@ -19,6 +19,7 @@
       <a href="#ground-map" data-map-mode="flat">2D Map</a>
     </nav>
     <div class="orbit-quick" aria-label="Map controls">
+      <button type="button" data-exit-ground-sky>Exit ground view</button>
       <details class="orbit-quick-menu" name="orbit-map-quick">
         <summary aria-label="Focus on a celestial body"><i class="orbit-icon" aria-hidden="true">◎</i><span data-body-label>Earth</span><i class="orbit-icon" aria-hidden="true">⌄</i></summary>
         <div class="orbit-quick-panel" role="group" aria-label="Celestial bodies">
@@ -88,6 +89,7 @@
         <label data-source-field hidden>Source
           <select data-source>
             <option value="celestrak">CelesTrak</option>
+            <option value="keeptrack">KeepTrack</option>
             <option value="sscweb">NASA SSCWeb</option>
             <option value="mission">Official mission ephemerides</option>
             <option value="mpc">MPC / NEOCP</option>
@@ -101,6 +103,7 @@
         <label data-channel-field="horizons" hidden>Spacecraft name or JPL ID <input data-horizons placeholder="e.g. JWST or -170" autocomplete="off"></label>
         <button type="button" class="orbit-link" data-candidate-list hidden>List NEOCP candidates</button>
         <button class="orbit-link" type="button" data-import-action>Choose ZIP…</button>
+        <button class="orbit-link" type="button" data-update-all>Update all satellites</button>
         <small data-active-package></small>
         <button class="orbit-link" type="button" data-use-published hidden>Use published ZIP</button>
         <input type="file" data-file id="package" accept=".zip" hidden>
@@ -204,9 +207,13 @@
           <label>Longitude (°E)<input data-lon type="number" min="-180" max="180" step="any" required></label>
           <label>Altitude (m)<input data-altitude type="number" step="any" value="0" required></label>
           <label>Height reference<select data-height-datum><option value="msl">Mean sea level</option><option value="ellipsoid">WGS84 ellipsoid</option></select></label>
+          <label>Site color<input data-site-color type="color" value="#83d9ff"></label>
+          <label>Show on maps<input data-site-visible type="checkbox" checked></label>
           <div class="site-wide observer-actions"><button class="orbit-link" type="submit">Set site</button>
             <button class="orbit-link" type="submit" data-save-site>Save named site</button>
-            <button class="orbit-link" type="button" data-pick>Pick on Earth</button></div>
+            <button class="orbit-link" type="button" data-delete-site>Delete saved site</button>
+            <button class="orbit-link" type="button" data-pick aria-pressed="false" aria-describedby="site-pick-help">Pick on Earth</button></div>
+          <small id="site-pick-help" data-pick-help hidden>Click a point on Earth. Press Esc to cancel.</small>
         </form>
         <p data-site role="status">Enter coordinates or pick a point on Earth.</p>
       </div>
@@ -232,7 +239,9 @@
         </fieldset>
         <section class="ground-observation" aria-labelledby="ground-site-heading">
           <h4 id="ground-site-heading">Local sky</h4>
+          <label>Observing site<select data-inspector-site></select></label>
           <p data-observing-site></p>
+          <button type="button" class="orbit-link" data-open-ground-sky aria-controls="station-sky" aria-pressed="false" disabled>Track from site</button>
           <p data-angles></p>
           <p data-light></p>
           <small data-elements></small>
@@ -275,6 +284,13 @@
       </div>
     </aside>
   </div>
+    <section id="station-sky" data-ground-sky-view hidden aria-label="Sky from observing site">
+      <canvas data-ground-sky-canvas tabindex="0" aria-label="First-person view from the observing site tracking the selected satellite"></canvas>
+      <div class="station-sky-hud">
+        <strong data-ground-sky-title></strong>
+        <p data-ground-sky-status></p>
+      </div>
+    </section>
     <main id="ground-map-page" hidden aria-labelledby="ground-map-title">
       <header><h2 id="ground-map-title">Ground track</h2><p data-map-epoch></p></header>
       <canvas width="1440" height="720" tabindex="0" aria-label="Ground map. Drag to pan, scroll or pinch to zoom. Use arrow keys to pan, plus and minus to zoom, Home to fit the world."></canvas>
@@ -327,7 +343,7 @@
     </div>
   </footer>
 </section>
-<p id="help" class="orbit-sr">Drag the left or middle button to orbit. Shift + middle drag pans. Scroll or Ctrl + middle drag zooms. Hover or select a target to show its orbit. Double-click to follow. Escape closes panels or clears selection. Press O or drop an orbit package to open it.</p>
+<p id="help" class="orbit-sr">Drag the left or middle button to orbit. Shift + middle drag pans in free view. Scroll or Ctrl + middle drag zooms. Select an observing site to orbit it with local zenith up. Press Escape on the globe to leave the site view. Hover or select a target to show its orbit. Double-click to follow. Press O or drop an orbit package to open it.</p>
 <template id="startup-status-home"></template>
 <script id="map-config" type="application/json">{{CONFIG}}</script>
 <script id="starter-elements" type="application/json">{"records":[],"updated":null}</script>

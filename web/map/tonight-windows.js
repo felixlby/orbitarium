@@ -70,7 +70,7 @@ function lightingMargin(fraction,mode) {
   return null;
 }
 
-function bestElevation(at,from,to,hint) {
+export function bestElevation(at,from,to,hint) {
   let bestTime=from,best=-Infinity;
   function sample(t) {
     const e=at(t)?.elevation;

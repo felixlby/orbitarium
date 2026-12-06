@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { surfaceOverlayBlending } from '../atmosphere/pass.js';
 import { stationSolution } from '../orbits/station-modules.js';
-import { trailSpan } from './orbit-settings.js';
+import { trailDashPx, trailGapPx, trailSpan } from './orbit-settings.js';
 import { footprintRing, GroundCoverageMask, subpoint } from './ground-projection.js';
 
 const style={transparent:true,depthWrite:false,...surfaceOverlayBlending};
@@ -27,13 +27,13 @@ export function* groundWindow(catalog,target,time,settings,layers) {
   const start=Math.max(world.t0,time-1000*span.past), end=Math.min(world.t1,time+1000*span.future);
   const sample=groundSample(catalog,target);
   const segments=target.track?.segments ?? (target.sat ? [null] : []);
-  const coverage=layers.coverage ? new GroundCoverageMask() : null, lines=[];
-  const surface=new Float64Array(3), last=new Float64Array(3);
+  const coverage=layers.coverage ? new GroundCoverageMask() : null, runs=[];
+  const surface=new Float64Array(3);
   let samples=0;
   for (const segment of segments) {
     const from=Math.max(start,segment ? segment.t0_ms+(segment.openStart ? 1 : 0) : target.sat.earliestMs ?? start);
     const to=Math.min(end,segment ? segment.t1_ms-(segment.openEnd?1:0) : end);
-    let connected=false, previousSolution;
+    let run,previousSolution;
     for (let t=from;t<=to;) {
       const state=sample(t,segment);
       if (state && subpoint(state.point.x,state.point.y,state.point.z,surface)) {
@@ -41,21 +41,40 @@ export function* groundWindow(catalog,target,time,settings,layers) {
         coverage?.add(x,y,z);
         if (layers.track) {
           const solution=target.stationMember && stationSolution(target.stationMember,t);
-          if (connected && solution===previousSolution) lines.push(...last,...surface);
-          last.set(surface); previousSolution=solution; connected=true;
+          if (!run || solution!==previousSolution) {run={points:[],times:[]};runs.push(run);}
+          run.points.push(...surface);run.times.push(t);previousSolution=solution;
         }
         samples++;
-      } else connected=false;
+      } else run=null;
       if (t===to) break;
       t=Math.min(to,t+(state?.step || 30000));
       yield;
     }
   }
-  return {lines,coverage,samples};
+  return {runs,coverage,samples};
 }
 
 function positions(values) {
   return new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(values,3));
+}
+
+// Independent line segments retain their time and cumulative arc length, so the
+// future boundary follows the clock and dashes restart only at actual gaps.
+function groundTrackGeometry(runs,epoch) {
+  const vertices=[],distances=[],times=[];
+  for (const run of runs) {
+    let distance=0;
+    for (let i=1;i<run.times.length;i++) {
+      const j=i*3,p=run.points;
+      const next=distance+Math.hypot(p[j]-p[j-3],p[j+1]-p[j-2],p[j+2]-p[j-1]);
+      vertices.push(p[j-3],p[j-2],p[j-1],p[j],p[j+1],p[j+2]);
+      distances.push(distance,next);distance=next;
+      times.push((run.times[i-1]-epoch)/1000,(run.times[i]-epoch)/1000);
+    }
+  }
+  return positions(vertices)
+    .setAttribute('pathDistance',new THREE.Float32BufferAttribute(distances,1))
+    .setAttribute('sampleSeconds',new THREE.Float32BufferAttribute(times,1));
 }
 
 export class GroundLayers {
@@ -71,7 +90,21 @@ export class GroundLayers {
     };
     this.ring.frustumCulled=this.point.frustumCulled=false;
     this.ring.renderOrder=3; this.point.renderOrder=4;
-    this.track=new THREE.LineSegments(positions([]),new THREE.LineBasicMaterial({...style,color:0x46e7ff}));
+    this.track=new THREE.LineSegments(groundTrackGeometry([],0),new THREE.LineBasicMaterial({...style,color:0x46e7ff}));
+    const uniforms=this.trackUniforms={playhead:{value:0},dashMode:{value:0},focalPixels:{value:1}};
+    this.track.material.onBeforeCompile=shader=>{
+      Object.assign(shader.uniforms,uniforms);
+      shader.vertexShader='attribute float pathDistance,sampleSeconds; uniform float focalPixels; varying float vDistance,vSample,vPixel;\n'+shader.vertexShader
+        .replace('#include <project_vertex>','#include <project_vertex>\nvDistance=pathDistance; vSample=sampleSeconds; vPixel=gl_Position.w/focalPixels;');
+      shader.fragmentShader='uniform float dashMode,playhead; varying float vDistance,vSample,vPixel;\n'+shader.fragmentShader
+        .replace('#include <clipping_planes_fragment>',`#include <clipping_planes_fragment>
+          if ((dashMode>1.5 || (dashMode<0.5 && vSample>playhead)) &&
+            mod(vDistance/max(vPixel,1e-9),${(trailDashPx+trailGapPx).toFixed(1)})>${trailDashPx.toFixed(1)}) discard;`);
+    };
+    const viewport=new THREE.Vector2();
+    this.track.onBeforeRender=(renderer,scene,camera)=>{
+      uniforms.focalPixels.value=renderer.getSize(viewport).y*camera.projectionMatrix.elements[5]/2;
+    };
     this.track.renderOrder=2;
     this.group.add(this.ring,this.point,this.track);
     this.group.visible=false;
@@ -121,6 +154,8 @@ export class GroundLayers {
       changed=true;
     }
     if (track || coverage) {
+      this.trackUniforms.dashMode.value=settings.trailStyle==='solid'?1:settings.trailStyle==='dashed'?2:0;
+      this.trackUniforms.playhead.value=(time-(this.trackEpoch ?? time))/1000;
       const span=trailSpan(target,settings,time);
       const cadence=Math.max(1000,Math.min(30000,(span.past+span.future)*5));
       if (!this.job && (this.anchor===null || Math.abs(time-this.anchor)>=cadence)) {
@@ -132,10 +167,12 @@ export class GroundLayers {
         const step=this.job.next();
         if (step.done) {
           this.job=null; changed=true;
-          const {lines,coverage:mask,samples}=step.value;
+          const {runs,coverage:mask,samples}=step.value;
           if (track) {
-            this.track.geometry.dispose(); this.track.geometry=positions(lines);
-            this.track.visible=lines.length>0;
+            this.trackEpoch=this.anchor;
+            this.trackUniforms.playhead.value=(time-this.trackEpoch)/1000;
+            this.track.geometry.dispose();this.track.geometry=groundTrackGeometry(runs,this.trackEpoch);
+            this.track.visible=this.track.geometry.attributes.position.count>0;
           }
           if (coverage) {
             const material=this.area.material;

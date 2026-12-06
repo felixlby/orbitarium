@@ -32,6 +32,7 @@ function layerSettings(settings) {
 let layers = layerSettings(preference('layers',configuration.layers || defaultMapLayers));
 const sources=bindSources(root.querySelector('[data-sources-content]'),()=>view);
 const observer = bindObserver(root,()=>view,{openTonightPass:(id,time)=>workspace.openTonightPass(id,time),
+  jumpTime:time=>workspace.seek(time,true),
   enterFlatMap:()=>workspace.selectPanel('')});
 window.Orbitarium = Object.freeze({
   sampleAtmosphere,
@@ -60,7 +61,7 @@ window.Orbitarium = Object.freeze({
   },
 });
 const workspace = bindWorkspace(root,canvas,() => view,window.Orbitarium,name=>{
-  if (view && name!=='observe') view.pickingSite=false;
+  if (name!=='observe') observer.cancelPick();
   if (name==='tonight') observer.refreshTonight();
 },()=>observer.update(true));
 const imports = bindImports(root,{
@@ -148,11 +149,12 @@ async function install(pack,preserveView = false,onProgress,background=false) {
       view.onTime = (ms,changed) => {
         workspace.updateTime(ms,changed);
         const second=Math.floor(ms/1000);
-        if (second!==observationSecond) { observationSecond=second; observer.update(); sources.update(); }
+        if (second!==observationSecond || (changed && view.flatMapActive)) { observationSecond=second; observer.update(); sources.update(); }
       };
       view.onSelection = id => { workspace.showSelection(id); observer.update(); sources.update(); };
       view.onBodyFocus = workspace.setBody;
-      view.onEarthSite = site => { workspace.selectPanel('observe'); observer.selectSite(site); };
+      view.onEarthSite = observer.pickFromMap;
+      view.onPickSite = observer.selectSiteMarker;
     }
     view.setSkyAppearance(skyAppearance);
     const epoch = playhead();

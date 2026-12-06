@@ -47,7 +47,7 @@ export function bindWorkspace(root, canvas, getView, settingsApi, onPanel, onOrb
   credits.before(creditHome);
   const wide=matchMedia('(min-width:861px)');
   function syncDock() {
-    const docked=root.dataset.mapMode!=='flat' && wide.matches && !inspector.hidden && inspector.dataset.collapsed!=='true';
+    const docked=wide.matches && !inspector.hidden && inspector.dataset.collapsed!=='true';
     root.classList.toggle('with-floating-inspector',docked);
     if (docked && credits.parentElement!==inspector) inspector.append(credits);
     if (!docked && credits.parentElement===inspector) creditHome.after(credits);
@@ -238,9 +238,11 @@ export function bindWorkspace(root, canvas, getView, settingsApi, onPanel, onOrb
     if (!view) return;
     if (jump) animateTimeJump(view.timeAt(),ms);
     view.seek(ms);
-    view.setPlayback(0,Number(rate.value),ms);
-    updatePlayback();
-    updateTime(ms);
+    range.value=Math.floor(ms/1000);
+    if (view.direction) {
+      view.setPlayback(0,Number(rate.value),ms);
+      updatePlayback();
+    }
   }
   let lastDirection = 1;
   function setPlayback(direction) {
@@ -281,11 +283,10 @@ export function bindWorkspace(root, canvas, getView, settingsApi, onPanel, onOrb
 
   syncSettings(); updatePlayback();
   return {
-    selectPanel, syncSettings, setBody, updateTime,
+    selectPanel, syncSettings, setBody, updateTime, seek,
     openTonightPass(id,time) {
       const view=getView();
       if (!view?.catalog.byId.has(id)) return;
-      if (root.dataset.mapMode==='flat') location.hash='globe';
       if (!wide.matches) selectPanel('');
       view.select(id);
       seek(time,true);

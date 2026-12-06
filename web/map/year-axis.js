@@ -68,26 +68,40 @@ export function bindYearAxis(canvas,input,seek) {
     return Math.max(-.5,Math.min(.5,(event.clientX-rect.left-rect.width/2)/axisWidth(rect.width)));
   }
   function clamp(time) { return Math.max(start,Math.min(end,Math.round(time/1000)*1000)); }
+  let queued=0;
+  function commitDrag() {
+    if (queued) cancelAnimationFrame(queued);
+    queued=0;
+    if (drag?.moved && drag.committed!==clamp(drag.time)) {
+      drag.committed=clamp(drag.time);
+      seek(drag.committed);
+    }
+  }
   input.addEventListener('pointerdown',event=>{
     if (input.disabled || drag || event.button!==0 || time==null) return;
     event.preventDefault(); input.focus({preventScroll:true}); input.setPointerCapture(event.pointerId);
-    drag={id:event.pointerId,time,offset:pointer(event),initialX:event.clientX,moved:false};
+    drag={id:event.pointerId,time,offset:pointer(event),initialX:event.clientX,moved:false,committed:clamp(time)};
     seek(clamp(time));
   });
-  input.addEventListener('pointermove',event=>{
+  function move(event) {
     if (drag?.id!==event.pointerId || (!drag.moved && Math.abs(event.clientX-drag.initialX)<3)) return;
     const offset=pointer(event);
     drag.moved=true;
     drag.time=Math.max(start,Math.min(end,drag.time-(offset-drag.offset)*days*day*gain*(event.shiftKey ? .125 : 1)));
     drag.offset=offset;
-    seek(clamp(drag.time));
-  });
+    if (!queued) queued=requestAnimationFrame(commitDrag);
+  }
+  input.addEventListener('pointermove',move);
   input.addEventListener('pointerup',event=>{
     if (drag?.id!==event.pointerId) return;
-    if (!drag.moved) seek(clamp(drag.time+timeOffset(drag.offset)*days*day),true);
+    move(event);
+    if (drag.moved) commitDrag();
+    else seek(clamp(drag.time+timeOffset(drag.offset)*days*day),true);
     drag=null;
   });
-  input.addEventListener('lostpointercapture',()=>{ drag=null; });
+  input.addEventListener('lostpointercapture',event=>{
+    if (drag?.id===event.pointerId) { commitDrag(); drag=null; }
+  });
   new ResizeObserver(draw).observe(canvas);
   return {
     setGain(value) { gain=value; },

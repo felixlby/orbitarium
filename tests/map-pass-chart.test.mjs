@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const bundle=await build({entryPoints:[root+'/web/map/pass-chart.js'],bundle:true,format:'esm',write:false,
   alias:{three:root+'/web/vendor/three/three.module.min.js'}});
-const {visiblePass,skyProjection,observerSkyFrame,equatorialGrid}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
+const {visiblePass,passAtWindow,skyProjection,observerSkyFrame,equatorialGrid}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
 const at=t=>({azimuth:((t/1000)%360+360)%360,elevation:35*(1-((t-90000)/60000)**2)});
 const almost=(a,b)=>assert.ok(Math.abs(a-b)<110,`expected ${a} near ${b}`);
 
@@ -66,6 +66,18 @@ test('a continuously visible target displays a bounded interval and keeps both b
 test('a search cancelled during target changes returns no chart',async()=>{
   const result=await visiblePass(()=>({elevation:10,azimuth:0}),[[0,90000]],0,85000,()=>true);
   assert.equal(result,null);
+});
+
+test('a selected observing record opens its own revolution and cannot silently advance to the next rise',async()=>{
+  const period=180000,sample=t=>at(t%period);
+  const runs=[[0,3*period]];
+  const second=await passAtWindow(sample,runs,{start:period+60000,peak:period+90000,stop:period+115000});
+  assert.equal(second.kind,'pass');almost(second.start,period+30000);almost(second.stop,period+150000);
+  const before={start:period+5000,peak:period+10000,stop:period+18000};
+  assert.equal((await passAtWindow(sample,runs,before)).kind,'unavailable');
+  const straddlesGap=await passAtWindow(sample,[[0,period+80000],[period+85000,3*period]],
+    {start:period+75000,peak:period+90000,stop:period+100000});
+  assert.equal(straddlesGap.kind,'unavailable');
 });
 
 test('equatorial coordinates follow site latitude and Earth attitude at the supplied UTC epoch',()=>{

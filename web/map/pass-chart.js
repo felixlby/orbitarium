@@ -7,11 +7,12 @@ import { DIRECTORY_SOURCES, SOURCE_LABEL, badgeOf } from '../ui/format.js';
 import { fluxRatio, visualMagnitude } from './photometry.js';
 import { stationSolution } from '../orbits/station-modules.js';
 import { findPass, groundObserver, passIntervals } from './ground-observer.js';
+import {bindWeekPasses} from './week-passes.js';
 
 const day=86400000;
 const utc=time=>new Date(Math.round(time/1000)*1000).toISOString().slice(0,19).replace('T',' ');
 const clock=time=>utc(time).slice(11);
-const step=15000, cacheMargin=300000;
+const step=15000;
 
 // The horizon is the site's geometric tangent plane. Search continuously sampled
 // intervals separately so a gap can never become a line in the sky chart.
@@ -75,6 +76,17 @@ export async function visiblePass(at, intervals, now, searchStop, cancelled=()=>
   return {kind:sampled?'none':'unavailable',full:continuousCoverage && coveredUntil>=searchStop};
 }
 
+// Opening a Tonight row must recover the geometric pass containing its
+// recorded window. Never substitute the next pass if the data no longer match.
+export async function passAtWindow(at,runs,window,cancelled=()=>false) {
+  const run=runs.find(([a,b])=>a<=window.peak && window.peak<=b);
+  if (!run || !(at(window.peak)?.elevation>0)) return {kind:'unavailable'};
+  const result=await visiblePass(at,[run],window.peak,run[1],cancelled,window.stop,window.start);
+  if (!result || cancelled()) return null;
+  if (result.kind!=='pass' || result.start>window.start+100 || result.stop<window.stop-100) return {kind:'unavailable'};
+  return result;
+}
+
 function markTimes(result) {
   const points=result.points;
   const index=new Set([0,points.length-1]);
@@ -113,9 +125,9 @@ function render(canvas,model,field,settings,download=false) {
     ctx.strokeStyle='#193754';ctx.lineWidth=3.8;ctx.stroke();
   }
   ctx.strokeStyle='#87d9ff';ctx.lineWidth=2.1;ctx.stroke();
-  if (model.window) {
+  for (const interval of model.windows ?? (model.window?[model.window]:[])) {
     ctx.beginPath();
-    for (const [i,p] of result.points.filter(p=>p.time>=model.window.start && p.time<=model.window.stop).entries()) {
+    for (const [i,p] of result.points.filter(p=>p.time>=interval.start && p.time<=interval.stop).entries()) {
       const [x,y]=pos(skyProjection(p.azimuth,p.elevation));
       if (i===0) ctx.moveTo(x,y);else ctx.lineTo(x,y);
     }
@@ -144,13 +156,13 @@ function render(canvas,model,field,settings,download=false) {
   const coord=(n,pos,neg)=>Math.abs(n).toFixed(3)+'° '+(n<0?neg:pos);
   ctx.font='11px sans-serif';ctx.fillStyle='#b3c3d3';
   ctx.fillText(site.label || [coord(site.lat,'N','S'),coord(site.lon,'E','W'),(site.heightM ?? 0)+' m WGS84'].join(' · '),200,30,384);
-  text((result.hasRise?'Rise':'Visible from')+'  '+utc(result.start)+' UTC',200,311,'#e1eaf1','12px sans-serif');
-  text((result.hasSet?'Set':'Visible through')+'  '+utc(result.stop)+' UTC',200,326,'#e1eaf1','12px sans-serif');
-  text('Maximum '+result.elevation.toFixed(1)+'° · '+(field?.sky?.phase ?? 'Sky')+' at '+clock(result.peak)+' UTC',200,341,'#b8cad8','11px sans-serif');
-  if (!result.hasRise || !result.hasSet) text('Visible interval limited by search or ephemeris coverage',200,353,'#b8cad8','10px sans-serif');
-  if (model.window) text('Observing window '+clock(model.window.start)+' → '+clock(model.window.stop)+' UTC',200,363,'#fce3a2','10px sans-serif');
+  text((result.hasRise?'Rise':'Visible from (clipped)')+'  '+utc(result.start)+' UTC',200,311,'#e1eaf1','12px sans-serif');
+  text((result.hasSet?'Set':'Visible through (clipped)')+'  '+utc(result.stop)+' UTC',200,326,'#e1eaf1','12px sans-serif');
+  text('Geometric maximum '+result.elevation.toFixed(1)+'° at '+clock(result.peak)+' UTC',200,341,'#b8cad8','11px sans-serif');
+  if (field) text('Sky reference '+utc(field.time)+' UTC · '+(field.sky?.phase ?? 'Solar position unavailable'),200,354,'#b8cad8','10px sans-serif');
+  if (model.window) text('Observing window '+clock(model.window.start)+' → '+clock(model.window.stop)+' UTC',200,366,'#fce3a2','10px sans-serif');
   ctx.textAlign='right';ctx.fillStyle='#b8cad8';ctx.font='10px sans-serif';
-  ctx.fillText('Orbit · '+passSources(target,result).join(' / '),389,372,378);
+  ctx.fillText('Orbit · '+passSources(target,result).join(' / '),389,378,378);
   ctx.fillText('Stars · ESA Hipparcos     Site · observer coordinates',389,388,378);
 }
 
@@ -174,7 +186,7 @@ function passSources(target,result) {
   return [...sources];
 }
 
-export function bindPassChart(panel,getPhotometry=()=>({})) {
+export function bindPassChart(panel,getPhotometry=()=>({}),jump=()=>{}) {
   panel.insertAdjacentHTML('beforeend','<h3>All-sky pass</h3><canvas data-pass-sky width="1200" height="1200" style="display:block;width:100%;height:auto;aspect-ratio:1" role="img" aria-label="Local sky, north up and east left"></canvas>'+
     '<p data-sky-time></p><p data-pass role="status"></p><p data-pass-light hidden></p><button type="button" class="orbit-link" data-download-pass disabled>Download pass PNG</button>');
   const canvas=panel.querySelector('canvas'), summary=panel.querySelector('[data-pass]'), button=panel.querySelector('[data-download-pass]');
@@ -196,7 +208,7 @@ export function bindPassChart(panel,getPhotometry=()=>({})) {
     canvas.dataset.skyStars=String(field?.visible.length ?? 0);
     const sky=field?.sky;
     panel.querySelector('[data-sky-time]').textContent=field?
-      (model?'Pass maximum':'Map time')+' · '+utc(field.time)+' UTC · '+
+      'Sky reference · '+utc(field.time)+' UTC · '+
       (sky?sky.phase+' · Sun '+sky.sun.elevation.toFixed(1)+'° (clear sky)':'Solar position unavailable'):'';
     render(canvas,model,field,grids);
   }
@@ -225,13 +237,13 @@ export function bindPassChart(panel,getPhotometry=()=>({})) {
       link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     },'image/png');
   });
-  function peakPhotometry() {
+  function renderPhotometry() {
     const geometry=model?.lighting;
     light.hidden=!Number.isFinite(geometry?.lit);
     if (light.hidden) return;
     const {diameterM,albedo}=getPhotometry();
     const flux=fluxRatio(diameterM,albedo,geometry.range,geometry.cosPhase,geometry.lit,geometry.sunRange);
-    let label='At maximum · Sun altitude '+geometry.sunElevation.toFixed(1)+'° · Sunlit '+(geometry.lit*100).toFixed(0)+'%';
+    let label='At '+utc(field.time)+' UTC · Sun altitude '+geometry.sunElevation.toFixed(1)+'° · Sunlit '+(geometry.lit*100).toFixed(0)+'%';
     if (flux===0) label+=' · No reflected sunlight';
     else if (Number.isFinite(flux)) label+=' · Estimated V '+visualMagnitude(flux).toFixed(2)+' mag';
     if (label!==light.textContent) light.textContent=label;
@@ -240,58 +252,59 @@ export function bindPassChart(panel,getPhotometry=()=>({})) {
     model=null;button.disabled=true;light.hidden=true;light.textContent='';draw();
     summary.textContent=message;
   }
-  async function earliestCachedTime(at,runs,time,cancelled) {
-    // When playing backwards, the next pass stays the same up to the previous
-    // setting. Scan a short guard interval so the chart needn't restart each tick.
-    const lo=time-cacheMargin;
-    const backwards=runs.map(([a,b])=>[-Math.min(b,time),-Math.max(a,lo)]).reverse();
-    const previous=await findPass(t=>at(-t)?.elevation,backwards,step,cancelled);
-    return previous && !previous.none ? -(previous.rise ?? -time)+1 : lo;
+  function setReference(catalog,site,at,time) {
+    setField(catalog.world,site,time);
+    model.lighting=at(time,true);
+    renderPhotometry();draw();button.disabled=false;
   }
+  const forecast=bindWeekPasses(panel,({catalog,target,site,start,minElevation},row,message,manual,time=row?.peak)=>{
+    if (focused && !manual) return;
+    focused=null;context=null;++generation;
+    if (!row) {
+      setField(catalog.world,site,start);clear(message || 'Searching seven days of trajectory…');return;
+    }
+    const at=groundObserver(catalog,target,site);
+    const times=new Set([row.start,row.peak,row.stop,...row.windows.flatMap(w=>[w.start,w.peak,w.stop])]);
+    const count=Math.max(12,Math.min(720,Math.ceil((row.stop-row.start)/4000)));
+    for (let i=1;i<count;i++) times.add(row.start+i*(row.stop-row.start)/count);
+    const points=[];
+    for (const time of [...times].sort((a,b)=>a-b)) {
+      const look=at(time);if (look) points.push({time,azimuth:look.azimuth,elevation:Math.max(0,look.elevation)});
+    }
+    if (!points.length) {clear('No trajectory for the selected pass.');return;}
+    model={target,site,result:{...row,points},windows:row.windows};
+    setReference(catalog,site,at,time);
+    summary.textContent=(row.hasRise?'Rise ':'Visible from ')+utc(row.start)+' UTC · '+(row.hasSet?'Set ':'Visible through ')+utc(row.stop)+
+      ' UTC · Geometric maximum '+row.elevation.toFixed(1)+'° at '+utc(row.peak)+' UTC.'+
+      (row.windows.length?' Gold: satellite sunlit at ≥'+minElevation+'° with Sun below −6°.':'');
+  },jump);
   function update(catalog,target,site,time) {
     if (focused && (focused.catalog!==catalog || focused.target!==target || focused.site!==site ||
         time<focused.window.start-100 || time>focused.window.stop+100)) {
-      focused=null;context=null;
+      const sameSelection=focused.catalog===catalog && focused.target===target && focused.site===site;
+      focused=null;context=null;++generation;
+      if (sameSelection) forecast.restore();
     }
-    const window=focused?.window;
-    const same=context && context.catalog===catalog && context.target===target && context.site===site;
-    if (same && (!site || !target || !catalog || (time>=context.since && time<=context.until))) {
-      if (model) peakPhotometry();
-      else if (catalog && site && Number.isFinite(time) && (!field || Math.abs(field.time-time)>=1000)) {
-        setField(catalog.world,site,time);draw();
-      }
-      return;
-    }
-    setField(catalog?.world,site,time);
-    const ticket=++generation;
-    context={catalog,target,site,since:time-cacheMargin,until:time+cacheMargin};
+    forecast.update(catalog,target,site,time);
     if (!site || !target || !catalog || !Number.isFinite(time)) {
+      if (context && context.catalog===catalog && context.site===site && context.target===target &&
+          (!site || !catalog || field && Math.abs(field.time-time)<1000)) return;
+      ++generation;context={catalog,site,target};setField(catalog?.world,site,time);
       clear(!site?'Choose an observation site in Observe.':'Select a satellite to see its pass.'); return;
     }
-    clear('Searching for a geometric pass in the next 24 h…');
-    const stop=Math.min(catalog.world.t1,time+day), guardedStop=Math.min(catalog.world.t1,time+day+cacheMargin);
-    const runs=passIntervals(target,Math.max(catalog.world.t0,time-day),Math.min(catalog.world.t1,stop+day));
+    if (!focused || context===focused) {if (model) renderPhotometry();return;}
+    context=focused;
+    const {window}=focused,ticket=++generation;
+    setField(catalog.world,site,window.peak);clear('Tracing the selected observing window…');
+    const runs=passIntervals(target,Math.max(catalog.world.t0,window.start-day),Math.min(catalog.world.t1,window.stop+day));
     const at=groundObserver(catalog,target,site);
     const cancelled=()=>generation!==ticket;
-    void visiblePass(at,runs,time,guardedStop,cancelled,window?.stop ?? stop,window?.start ?? time).then(async result=>{
+    void passAtWindow(at,runs,window,cancelled).then(result=>{
       if (!result || cancelled()) return;
-      const current=result.kind==='pass' && result.start<=time && result.stop>=time;
-      const since=current?result.visibleSince:await earliestCachedTime(at,runs,time,cancelled);
-      if (cancelled()) return;
-      context.since=since;
-      const hasCoverage=runs.some(([a,b])=>Math.max(time,a)<Math.min(stop,b));
-      if (!hasCoverage) { summary.textContent='No trajectory coverage in the next 24 h.'; return; }
-      if (result.kind==='pass' && result.start>stop) {
-        context.until=result.start-day-1;
-        summary.textContent='No geometric pass in the next 24 h.';
-        return;
-      }
       if (result.kind!=='pass') {
-        summary.textContent=result.kind==='unavailable'?'No trajectory coverage in the next 24 h.':
-          result.full && stop>=time+day?'No geometric pass in the next 24 h.':'No pass in the available trajectory coverage within 24 h.';
+        summary.textContent='The selected observing window is outside the available pass. Refresh the observing list.';
         return;
       }
-      context.until=result.stop-1;
 
       if (window) {
         // Insert the exact threshold crossings into the trajectory for the
@@ -303,13 +316,10 @@ export function bindPassChart(panel,getPhotometry=()=>({})) {
         }
         result.points.sort((a,b)=>a.time-b.time);
       }
-      setField(catalog.world,site,result.peak);
-      model={target,site,result,window,
-        lighting:catalog.world.sunTrack ? at(result.peak,true) : null};
-      peakPhotometry();
-      draw();button.disabled=false;
+      model={target,site,result,window};
+      setReference(catalog,site,at,window.peak);
       summary.textContent=(result.hasRise?'Rise ':'Visible from ')+utc(result.start)+' UTC · '+
-        (result.hasSet?'Set ':'Visible through ')+utc(result.stop)+' UTC · Maximum '+result.elevation.toFixed(1)+'° at '+clock(result.peak)+' UTC.'+
+        (result.hasSet?'Set ':'Visible through ')+utc(result.stop)+' UTC · Geometric maximum '+result.elevation.toFixed(1)+'° at '+utc(result.peak)+' UTC.'+
         (result.hasRise && result.hasSet?'':' Pass limited by search or ephemeris coverage.')+
         (window?' Observing window (gold) '+utc(window.start)+' → '+utc(window.stop)+' UTC.':'');
     }).catch(()=>{

@@ -21,6 +21,36 @@ function setup() {
 }
 const close=(actual,expected)=>assert.ok(actual.distanceTo(expected)<1e-8, actual.toArray()+' != '+expected.toArray());
 
+test('station orbit keeps the pivot, local zenith and viewing azimuth fixed to the rotating Earth',()=>{
+  for (const direction of [v(0,1,0),v(0,-1,0),v(0,0,-1),v(.3,.4,.5).normalize()]) {
+    const {camera,controls,nav}=setup();
+    const earth={position:v(),quaternion:new Quaternion()};
+    const site=direction.clone().multiplyScalar(.99985);
+    nav.orbitSite(earth,site);
+    close(controls.target,site);close(camera.up,direction);
+    assert.equal(controls.enablePan,false);
+    controls._sphericalDelta.theta=.21;controls._sphericalDelta.phi=9;
+    controls.enableDamping=false;controls.update();
+    const offset=camera.position.clone().sub(controls.target);
+    assert.ok(offset.dot(direction)>0,'camera stays above the station horizon');
+    nav.orbitSite(earth,site);
+    close(camera.position,offset.clone().add(site));
+    for (const angle of [1.1,-2.2,0]) {
+      earth.quaternion.setFromAxisAngle(v(1,0,0),angle);earth.position.set(3,-1,2);
+      nav.updateSite(earth);controls.update();
+      close(camera.up,direction.clone().applyQuaternion(earth.quaternion));
+      close(controls.target,site.clone().applyQuaternion(earth.quaternion).add(earth.position));
+      close(camera.position,offset.clone().applyQuaternion(earth.quaternion).add(controls.target));
+      assert.ok(-direction.clone().applyQuaternion(earth.quaternion).dot(v(0,1,0).applyQuaternion(camera.quaternion))<0);
+    }
+    nav.leaveSite(earth,true);
+    close(controls.target,earth.position);
+    close(camera.up,v(0,1,0));
+    assert.equal(controls.enablePan,true);assert.equal(controls.maxPolarAngle,Math.PI);
+    assert.ok(Math.abs(controls.getDistance()-4.6)<1e-8);
+  }
+});
+
 test('an interrupted flight starts at the displayed eye, tracks its moving endpoint and accepts manual navigation',()=>{
   const {camera,controls,nav}=setup(), start=camera.position.clone();
   nav.begin(v(0,0,-60),v(),v(0,0,.7),.00002,100);

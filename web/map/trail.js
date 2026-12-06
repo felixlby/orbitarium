@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { isDashedTrail, trailDashPx, trailGapPx } from './orbit-settings.js';
 
 export const trailLookaheadMs = 30000;
 
@@ -15,7 +16,7 @@ export class MapTrail extends THREE.Line {
   constructor({points,times,future},color,anchor,pattern='forecast') {
     const geometry = new THREE.BufferGeometry();
     const style = {color,transparent:true,opacity:.94,depthWrite:false};
-    const dashed=pattern==='dashed' || (pattern==='forecast' && future);
+    const dashed=isDashedTrail(pattern,future);
     super(geometry,dashed ? new THREE.LineDashedMaterial(style) : new THREE.LineBasicMaterial(style));
     this.position.copy(anchor);
     this.frustumCulled=false;
@@ -66,7 +67,7 @@ export class MapTrail extends THREE.Line {
     if (this.distances) {
       this.distances.needsUpdate=true;
       this.phase.value=this.distances.getX(first);
-      this.material.dashSize=6*pixel; this.material.gapSize=4*pixel;
+      this.material.dashSize=trailDashPx*pixel; this.material.gapSize=trailGapPx*pixel;
     }
   }
 }

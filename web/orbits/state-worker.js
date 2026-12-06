@@ -19,11 +19,17 @@ self.onmessage = async ({data}) => {
   const {start,end,id} = data, snapshot=start===end;
   const stride=data.stride;
   const rv=new Float64Array(satellites.length*stride), direct=new Uint8Array(snapshot ? 0 : satellites.length);
+  let first=0;
   for (let i=0;i<satellites.length;i+=256) {
     const stop=Math.min(i+256,satellites.length);
     if (snapshot) {
       const jd=start/86400000+2440587.5;
       for (let j=i;j<stop;j++) if (!sampleInertial(satellites[j],world,start,jd,rv,3*j,false)) rv[3*j]=NaN;
+      if (stop-first>=1024 || stop===satellites.length) {
+        const positions=rv.slice(3*first,3*stop);
+        self.postMessage({id,first,positions,done:stop===satellites.length},[positions.buffer]);
+        first=stop;
+      }
     } else {
       const sample=stride===positionKnots*3 ? samplePositionWindow : sampleWindow;
       const part=sample(satellites.slice(i,stop),world,start,end);
@@ -35,5 +41,5 @@ self.onmessage = async ({data}) => {
       if (current!==data) { self.postMessage({id,cancelled:true}); return; }
     }
   }
-  self.postMessage({id,rv,direct},[rv.buffer,direct.buffer]);
+  if (!snapshot) self.postMessage({id,rv,direct},[rv.buffer,direct.buffer]);
 };

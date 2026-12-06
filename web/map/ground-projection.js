@@ -5,6 +5,19 @@ const e2 = 1-(b/a)**2;
 const tau = 2*Math.PI;
 export const surfaceLift = 1.00022;
 
+// Bowring's closed-form geodetic latitude avoids iterating for every catalog
+// marker on every flat-map frame. Inputs are Earth-fixed scene kilometres.
+export function groundMapPoint(x,y,z,width,height,out) {
+  const p2=x*x+z*z;
+  if (p2/(a*a)+y*y/(b*b)<=1) return false;
+  const p=Math.sqrt(p2),u=y*a,v=p*b,norm=Math.sqrt(u*u+v*v);
+  const s=u/norm,c=v/norm;
+  const latitude=Math.atan2(y+e2*a*a/b*s*s*s,p-e2*a*c*c*c);
+  out.x=width*(.5+Math.atan2(-z,x)/tau);
+  out.y=height*(.5-latitude/Math.PI);
+  return true;
+}
+
 // An equirectangular map repeats at ±180°. Clip the same short segment at
 // each edge of the canvas instead of connecting across the whole world.
 export function mapSegment(ctx,[x,y],[nextX,nextY],width) {

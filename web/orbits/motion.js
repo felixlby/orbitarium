@@ -39,7 +39,15 @@ export class OrbitMotion {
               onProgress(prepared/this.slotCount);
               return;
             }
-            if (!job.cancelled) {
+            if (data.positions) {
+              if (!job.cancelled) {
+                const first=offset+data.first;
+                job.rv.set(data.positions,3*first);
+                job.ready.fill(1,first,first+data.positions.length/3);
+                job.revision++;
+              }
+              if (!data.done) return;
+            } else if (!job.cancelled) {
               job.rv.set(data.rv,offset*job.stride);
               if (data.direct.length) job.direct.set(data.direct,offset);
             }
@@ -77,11 +85,30 @@ export class OrbitMotion {
     }
     const stride=start===end ? 3 : end-start>60000 ? 3*positionKnots : 12, id=++this.sequence;
     this.pending={start,end,id,stride,remaining:this.workers.length,rv:new Float64Array(this.slotCount*stride),
-      direct:new Uint8Array(stride===3 ? 0 : this.slotCount)};
+      direct:new Uint8Array(stride===3 ? 0 : this.slotCount),
+      ready:stride===3 ? new Uint8Array(this.slotCount) : null,revision:0};
     this.workers.forEach((worker,i)=>{
       const init=chunk ? {lines:this.lines.slice(i*chunk,(i+1)*chunk),quat:this.catalog.world.quat,reportProgress} : {};
       worker.postMessage({...init,start,end,id,stride});
     });
+  }
+  partialSnapshot(time) {
+    const job=this.pending;
+    return job?.ready && !job.cancelled && job.start===time && job.revision ? job : null;
+  }
+  copyPartial(snapshot,time,positions,valid) {
+    for (let i=0;i<valid.length;i++) {
+      const target=this.catalog.targets[i];
+      const shared=target.stationMember && stationSolution(target.stationMember,time);
+      const slot=this.slots[shared ? shared.index : i];
+      if (!snapshot.ready[slot]) continue;
+      this.copySnapshot(snapshot.rv,slot,i,positions,valid);
+    }
+  }
+  copySnapshot(rv,slot,i,positions,valid) {
+    const a=3*slot,j=3*i;
+    valid[i]=Number.isFinite(rv[a]);
+    positions[j]=rv[a]/RE_KM; positions[j+1]=rv[a+2]/RE_KM; positions[j+2]=-rv[a+1]/RE_KM;
   }
   update(time, positions, valid, direction = 1, rate = 1) {
     const {t0,t1}=this.catalog.world;
@@ -125,9 +152,7 @@ export class OrbitMotion {
       const shared = target.stationMember && stationSolution(target.stationMember,time);
       const slot = this.slots[shared ? shared.index : i], j = 3*i;
       if (slot>=0 && snapshot) {
-        const a=3*slot;
-        valid[i]=Number.isFinite(snapshot[a]);
-        positions[j]=snapshot[a]/RE_KM; positions[j+1]=snapshot[a+2]/RE_KM; positions[j+2]=-snapshot[a+1]/RE_KM;
+        this.copySnapshot(snapshot,slot,i,positions,valid);
       } else if (slot < 0 || !window || window.direct[slot]) {
         valid[i] = +this.catalog.positionAt(this.catalog.targets[i],time,positions,j);
       } else {

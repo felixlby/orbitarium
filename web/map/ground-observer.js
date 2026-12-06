@@ -84,6 +84,15 @@ export async function findPass(elevationAt,intervals,stepMs,cancelled=()=>false)
     }
     return (lo+hi)/2;
   };
+  // A missing state is a coverage edge, not a horizon crossing. Refine
+  // inward to the last/first evaluable instant before classifying the edge.
+  function coverageEdge(lo,hi,entering) {
+    while (hi-lo>50) {
+      const mid=(lo+hi)/2;
+      if (Number.isFinite(elevationAt(mid))===entering) hi=mid;else lo=mid;
+    }
+    return entering?hi:lo;
+  }
   function peak(lo,hi) {
     for(let i=0;i<25 && hi-lo>100;i++) {
       const l=(2*lo+hi)/3, r=(lo+2*hi)/3;
@@ -97,10 +106,12 @@ export async function findPass(elevationAt,intervals,stepMs,cancelled=()=>false)
     let last=from, h0=elevationAt(from), preH=null, preT, rise=null, firstVisible=from, best=from, bestH=h0, active=h0!=null && h0>0;
     sampled ||= h0!=null;
     function result(end,set) {
-      const begin=rise ?? Math.max(from,best-stepMs);
-      const t=peak(Math.max(begin,best-stepMs),Math.min(end,best+stepMs));
-      const at=elevationAt(t);
-      return {rise,set,begin:rise ?? firstVisible,peak:at>bestH?t:best,elevation:Math.max(bestH,at??-90),end};
+      const begin=rise ?? firstVisible,lo=Math.max(begin,best-stepMs),hi=Math.min(end,best+stepMs);
+      for (const t of [lo,peak(lo,hi),hi]) {
+        const h=elevationAt(t);
+        if (h!=null && h>bestH) {best=t;bestH=h;}
+      }
+      return {rise,set,begin,peak:best,elevation:bestH,end};
     }
     while (last<to) {
       if (cancelled()) return null;
@@ -108,8 +119,9 @@ export async function findPass(elevationAt,intervals,stepMs,cancelled=()=>false)
       const t=Math.min(to,last+stepMs), h=elevationAt(t);
       sampled ||= h!=null;
       if (active && (h==null || h<=0)) {
-        const set=h==null ? null : root(last,t,false);
-        return result(set ?? last,set);
+        const end=h==null?coverageEdge(last,t,false):t;
+        const set=h==null && elevationAt(end)>0?null:root(last,end,false);
+        return result(set ?? end,set);
       }
       // Refine a below-horizon local maximum to detect short grazing passes.
       if (!active && preH!=null && h0!=null && h!=null && h0<=0 && preH<h0 && h<h0 && h<=0) {
@@ -120,7 +132,11 @@ export async function findPass(elevationAt,intervals,stepMs,cancelled=()=>false)
         }
       }
       if (h!=null && h>0) {
-        if (!active) { rise=h0==null ? null : root(last,t,true); active=true; firstVisible=t; best=t; bestH=h; }
+        if (!active) {
+          firstVisible=h0==null?coverageEdge(last,t,true):last;
+          rise=h0==null && elevationAt(firstVisible)>0?null:root(firstVisible,t,true);
+          active=true;best=t;bestH=h;
+        }
         else if (h>bestH) { best=t; bestH=h; }
       }
       preH=h0; preT=last; last=t; h0=h;
@@ -131,7 +147,10 @@ export async function findPass(elevationAt,intervals,stepMs,cancelled=()=>false)
 }
 
 export function passIntervals(target,start,end) {
-  if (!target.track) return target.sat ? [[Math.max(start,target.sat.earliestMs ?? start),end]] : [];
+  if (!target.track) {
+    const from=Math.max(start,target.sat?.earliestMs ?? start);
+    return target.sat && from<=end?[[from,end]]:[];
+  }
   const runs=[];
   for (const seg of target.track.segments) {
     const from=Math.max(start,seg.t0_ms+(seg.openStart?1:0)), to=Math.min(end,seg.t1_ms-(seg.openEnd?1:0));
