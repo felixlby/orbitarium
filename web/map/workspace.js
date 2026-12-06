@@ -32,6 +32,7 @@ export function bindWorkspace(root, canvas, getView, settingsApi, onPanel, onOrb
   fullscreen.addEventListener('click',async()=>{
     try {
       if (document.fullscreenElement===root) await document.exitFullscreen();else await root.requestFullscreen();
+      syncFullscreen();
     } catch {fullscreen.title='Fullscreen is unavailable in this window';}
   });
   document.addEventListener('fullscreenchange',syncFullscreen);

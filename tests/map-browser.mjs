@@ -586,7 +586,7 @@ try {
   await page.getByRole('link',{name:'3D Globe'}).click();
   assert.equal(await page.evaluate(()=>document.fullscreenElement?.id),'orbitarium');
   await fullscreen.click();
-  await page.waitForFunction(()=>!document.fullscreenElement);
+  await page.waitForFunction(()=>!document.fullscreenElement && document.querySelector('[data-map-fullscreen]').getAttribute('aria-pressed')==='false');
   assert.equal(await fullscreen.getAttribute('aria-label'),'Fullscreen');
 
   assert.deepEqual(await page.evaluate(()=>indexedDB.databases()),[],'static edition never creates an orbit database');
